@@ -305,7 +305,7 @@ def locale_dir():
 
 ## 实施阶段
 
-- **P0** 解析器 + 数据模型，CLI 自测能正确输出 sections + drawcalls。
+- **P0** 解析器 + 数据模型，CLI 自测能正确输出 sections + drawcalls + constants + key_bindings。
 - **P1** i18n 骨架（`_`、`RetranslatableMixin`、空 .po）+ 最小 UI（三栏静态 + 单组矩阵勾选 + 预览片段）。
 - **P2** 导出器，覆盖源 ini，3DMigoto 加载验证通过。
 - **P3** 工程文件 + 备份目录。

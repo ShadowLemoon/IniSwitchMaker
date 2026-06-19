@@ -7,3 +7,8 @@ requires-python = ">=3.13"
 dependencies = [
     "pyside6-fluent-widgets>=1.11.2",
 ]
+
+[dependency-groups]
+dev = [
+    "babel>=2.14",
+]
