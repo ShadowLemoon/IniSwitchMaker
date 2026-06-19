@@ -48,29 +48,37 @@ IniSwitchMaker/
 
 ## 解析器边界（ini_parser）
 
-**只识别原始格式**：
+**识别原始 / 已手改的 ini，按"原始视角"统一展现**：
 
 | 语法 | 处理 |
 |---|---|
-| `; 注释` | 收集 |
-| `[Section]` | 节边界 |
-| `drawindexed = a, b, c` | 核心数据，关联紧邻上方注释 |
-| `hash` / `vb0` / `vb1` / `vb2` / `handling` / 其他键值 | 原样保留供回写 |
-| `if / elif / else / endif` | **警告**「文件已含切换逻辑」；按"忽略条件、收集块内 drawindexed"读 |
-| `[KeyXxx]` / `[Constants]` / `[Present]` | 警告，记录原文供回写时跳过/覆盖 |
-| `global $var` | 记录已存在变量名 |
+| `; 注释` | 紧贴下一行 drawindexed 且匹配 `; <名字> (数字)` 模式 → 部位名；其它注释忽略 |
+| `[Section]` | 节边界，按节名分类（constants/present/key/textureoverride/other） |
+| `drawindexed = a, b, c` | 核心数据，标记 fixed/index/label，进入 `IniDocument.sections` |
+| `hash` / `vb0` / `vb1` / `vb2` / `handling` / 其他键值 | 不进模型，回写时仍保留原行 |
+| `[Constants]` 内 `global [persist] $var [= initial]` | 进 `IniDocument.constants`（**多个 Constants 节合并**），同时记入 `existing_vars` |
+| `[Present]` | 仅设置 `has_present=True`（其 `post $active = 0` 由我们生成时统一写入，不读取） |
+| `[Key*]` 内 `condition / key / type / $var = a,b,c` | 聚合成 `KeyBinding` 进 `IniDocument.key_bindings`；同时把 var 记入 `existing_vars`，并发出 Key 节警告 |
+| `if / elif / else / endif`（含 `$var`） | 发出"用户切换条件块"警告；解析仍按"忽略条件、收集块内 drawindexed"读取 |
+| `if / elif / else / endif`（含 `DRAW_TYPE` 等 3DMigoto 内建） | 不警告 |
+| 任意 `$active = ...` 赋值 | 设置 `has_active=True`，并加入 `existing_vars` |
 
-**部位识别（B 规则）**：
+**部位识别（XXMITools 输出对齐）**：
 
 - 每个 `TextureOverride` 节内逐行扫描。
-- `drawindexed` 紧邻上方的 `;` 注释 = 该 drawindexed 的部位名。
-- 连续两行 `;` 注释：第一行 = 段标题（不作为部位名），第二行 = 部位名。
+- `drawindexed` 紧邻上一行的 `;` 注释，且匹配 `; <名字> (数字)` 模式 → 该 drawindexed 的部位名；不匹配则 `label=""`。
+- 孤立的 collection 标题（如 `; HyacineBodyA` 这种无数字括号、不紧贴 drawindexed 的注释）一律忽略。
 - 每个 `TextureOverride` 节的第一个 `drawindexed` 默认 `fixed=True`（始终显示，不参与切换）。右键可解锁。
+
+**重复 drawindexed 去重**：
+
+- 一旦触发"用户切换条件块"警告（说明 ini 已被手改、同一 drawindexed 可能在多个 if 分支被列出），对每个节按 `(section, raw_args)` 去重，**只保留首次**。
+- 去重后重排 `index_in_section`，第 0 个重新标 `fixed=True`。
 
 **编码 / 行尾**：
 
-- 解析时 UTF-8 失败回退 GBK，记录到 `IniDocument.encoding`。
-- 行尾保留源文件原 `\r\n` / `\n`（回写时一致）。
+- 编码探测：BOM > UTF-8 > GBK > 兜底 `utf-8 errors=replace`。结果记入 `IniDocument.encoding`。
+- 行尾保留：源文件首 4KB 含 `\r\n` 视为 CRLF，否则 LF。回写时按原行尾还原。
 
 ## 数据模型
 
@@ -79,24 +87,55 @@ IniSwitchMaker/
 class DrawCall:
     section: str             # 所属 TextureOverride 节名
     index_in_section: int    # 该节内第几个 drawindexed（0-based）
-    label: str               # 部位名（来自注释）
+    label: str               # 部位名。来自紧贴上方匹配 "; <名字> (数字)" 的注释；无匹配为空串
     raw_args: str            # "1518, 612, 0"
-    section_title: str|None  # 段标题（如 "HyacineBodyA"）
+    line_no: int             # drawindexed 在原文件的行号
+    fixed: bool              # 是否锁定为始终显示（每节第 0 个 drawindexed 默认锁定）
+
+@dataclass
+class ConstantVar:
+    """[Constants] 块里的一条 global [persist] $var [= initial] 声明。
+
+    多个 [Constants] 节会被合并到 IniDocument.constants 单一列表里。
+    """
+    name: str                # "$coat"
+    persist: bool            # 是否带 persist
+    initial: str | None      # 初值原文；无等号则为 None（如 "global $active"）
     line_no: int
-    fixed: bool
+
+@dataclass
+class KeyBinding:
+    """从 [Key*] 节解析出的切换绑定。仅在 ini 已被手改过时出现。
+
+    用于：
+        - 自动补全时避免变量/按键重名
+        - P4 增量迁移：从已手改 ini 反向重建切换组结构（var + values → 档位数）
+    """
+    section: str             # "KeyCoat"
+    condition: str | None    # "$active == 1"
+    key: str | None          # "VK_RIGHT"
+    type_: str | None        # "cycle"
+    var: str | None          # "$coat"
+    values: list[str]        # ["0", "1", "2"]
+    line_no: int
 
 @dataclass
 class IniDocument:
     path: Path
-    encoding: str
-    line_ending: str
-    raw_lines: list[str]
-    sections: dict[str, list[DrawCall]]
-    has_active: bool
-    has_constants: bool
-    has_present: bool
-    existing_vars: set[str]
-    warnings: list[str]
+    encoding: str            # utf-8 / utf-8-sig / gbk
+    line_ending: str         # "\r\n" / "\n"，写回保留
+    raw_lines: list[str]     # 不含行尾的原始行；用于回写时精确插入/替换
+
+    sections: dict[str, list[DrawCall]]  # 节名 → 该节内 drawindexed 列表（按出现顺序）
+
+    has_active: bool         # 是否存在 $active（声明或赋值）
+    has_constants: bool      # 是否至少存在一个 [Constants] 节
+    has_present: bool        # 是否至少存在一个 [Present] 节
+
+    constants: list[ConstantVar]    # 所有 [Constants] 节里 global 声明的合并列表
+    key_bindings: list[KeyBinding]  # 所有 [Key*] 节解析出的切换绑定
+    existing_vars: set[str]         # 已存在的全局变量名（带 $），导出时避免重名
+    warnings: list[str]             # 解析时收集的警告
 
 @dataclass
 class GroupMember:

@@ -1,0 +1,249 @@
+"""原始 ini 解析器。
+
+识别原始 / 已手改的 ini，按"原始视角"统一展现：
+    - [TextureOverride*] 内的 drawindexed（含部位名）
+    - [Constants] 中所有 global [persist] $var [= initial] 声明，多个 [Constants] 节合并
+    - [Key*] 中的切换绑定（condition / key / type / $var = a,b,c）
+
+部位名（与 XXMITools 输出对齐）：
+    紧贴 drawindexed 上一行的注释，且匹配 "; <名字> (数字)" 模式 → 部位名。
+    不匹配的注释（孤立 collection 标题等）一律忽略。
+
+每个 TextureOverride 节的第一个 drawindexed 默认 fixed=True。
+
+警告策略：
+    if/elif 条件含 $var 时警告，提示"已被手改"；
+    DRAW_TYPE 等 3DMigoto 内建关键字不报。
+    一旦触发，按 (section, raw_args) 去重——多分支重复 drawindexed 只保留首次。
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from app.models.ini_doc import (
+    ConstantVar,
+    DrawCall,
+    IniDocument,
+    KeyBinding,
+)
+
+# ; <任意内容> (整数)
+_LABEL_RE = re.compile(r"^\s*;\s*(.+?\(\d+\))\s*$")
+# [SectionName]
+_SECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*$")
+# 任意键值对   key = value
+_KV_RE = re.compile(r"^\s*([A-Za-z_$][\w\\/$]*)\s*=\s*(.*?)\s*$")
+# global [persist] $var [= value]
+_GLOBAL_VAR_RE = re.compile(
+    r"^\s*global\s+(?P<persist>persist\s+)?(?P<name>\$\w+)\s*(?:=\s*(?P<value>.*?))?\s*$",
+    re.IGNORECASE,
+)
+# drawindexed = a, b, c
+_DRAWINDEXED_RE = re.compile(r"^\s*drawindexed\s*=\s*(.+?)\s*$", re.IGNORECASE)
+# 流控关键字
+_CONTROL_RE = re.compile(r"^\s*(if|elif|else|endif)\b", re.IGNORECASE)
+# if/elif 条件里包含 $var → 真"切换逻辑"
+_IF_USER_VAR_RE = re.compile(r"^\s*(?:if|elif)\b.*\$\w+", re.IGNORECASE)
+
+
+def _read_text(path: Path) -> tuple[str, str, str]:
+    raw = path.read_bytes()
+    line_ending = "\r\n" if b"\r\n" in raw[:4096] else "\n"
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return raw.decode("utf-8-sig"), "utf-8-sig", line_ending
+    for enc in ("utf-8", "gbk"):
+        try:
+            return raw.decode(enc), enc, line_ending
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace"), "utf-8", line_ending
+
+
+def _classify_section(name: str) -> str:
+    """返回 'constants' / 'present' / 'key' / 'override' / 'other'。"""
+    n = name.lower()
+    if n == "constants":
+        return "constants"
+    if n == "present":
+        return "present"
+    if n.startswith("key"):
+        return "key"
+    if n.startswith("textureoverride"):
+        return "override"
+    return "other"
+
+
+def parse_ini(path: str | Path) -> IniDocument:
+    """解析 ini 文件为 IniDocument。"""
+    path = Path(path)
+    text, encoding, line_ending = _read_text(path)
+    lines = text.splitlines()
+
+    doc = IniDocument(
+        path=path,
+        encoding=encoding,
+        line_ending=line_ending,
+        raw_lines=lines,
+    )
+
+    current_section: str | None = None
+    current_kind: str = "other"
+    index_in_section = 0
+    pending_label: str | None = None
+    # 仅在 [Key*] 块内部聚合一个 KeyBinding
+    current_kb: KeyBinding | None = None
+
+    def _flush_kb() -> None:
+        nonlocal current_kb
+        if current_kb is not None:
+            doc.key_bindings.append(current_kb)
+            current_kb = None
+
+    for lineno, raw in enumerate(lines, start=1):
+        line = raw.strip()
+
+        if not line:
+            pending_label = None
+            continue
+
+        # 节切换
+        m = _SECTION_RE.match(raw)
+        if m:
+            _flush_kb()
+            current_section = m.group(1).strip()
+            current_kind = _classify_section(current_section)
+            index_in_section = 0
+            pending_label = None
+
+            if current_kind == "constants":
+                doc.has_constants = True
+            elif current_kind == "present":
+                doc.has_present = True
+            elif current_kind == "key":
+                if not any("Key 节" in w for w in doc.warnings):
+                    doc.warnings.append(
+                        f"line {lineno}: 检测到 [{current_section}]，文件可能已含 Key 节切换逻辑"
+                    )
+                current_kb = KeyBinding(
+                    section=current_section,
+                    condition=None,
+                    key=None,
+                    type_=None,
+                    var=None,
+                    values=[],
+                    line_no=lineno,
+                )
+            continue
+
+        # 注释 → 部位名候选
+        if line.startswith(";"):
+            mlabel = _LABEL_RE.match(raw)
+            pending_label = mlabel.group(1).strip() if mlabel else None
+            continue
+
+        # if/elif/else/endif：仅 $var 切换块时警告
+        if _CONTROL_RE.match(raw):
+            if _IF_USER_VAR_RE.match(raw) and not any(
+                "用户切换条件块" in w for w in doc.warnings
+            ):
+                doc.warnings.append(
+                    f"line {lineno}: 检测到 if $var 用户切换条件块，文件可能已被手改；"
+                    f"按 (section, raw_args) 自动去重以避免重复部位"
+                )
+            continue
+
+        # global [persist] $var [= ...]   通常出现在 [Constants] 内，但宽容收集
+        mglobal = _GLOBAL_VAR_RE.match(raw)
+        if mglobal:
+            name = mglobal.group("name")
+            persist = bool(mglobal.group("persist"))
+            value = mglobal.group("value")
+            doc.existing_vars.add(name)
+            if name.lower() == "$active":
+                doc.has_active = True
+            doc.constants.append(
+                ConstantVar(
+                    name=name,
+                    persist=persist,
+                    initial=value if value not in (None, "") else None,
+                    line_no=lineno,
+                )
+            )
+            pending_label = None
+            continue
+
+        # [Key*] 节内部的字段
+        if current_kind == "key" and current_kb is not None:
+            mkv = _KV_RE.match(raw)
+            if mkv:
+                k = mkv.group(1).lower()
+                v = mkv.group(2).strip()
+                if k == "condition":
+                    current_kb.condition = v
+                elif k == "key":
+                    current_kb.key = v
+                elif k == "type":
+                    current_kb.type_ = v
+                elif k.startswith("$"):
+                    # 形如 "$coat = 0,1,2"
+                    current_kb.var = mkv.group(1)
+                    current_kb.values = [
+                        x.strip() for x in v.split(",") if x.strip()
+                    ]
+                    doc.existing_vars.add(mkv.group(1))
+                    if mkv.group(1).lower() == "$active":
+                        doc.has_active = True
+                pending_label = None
+                continue
+
+        # drawindexed = ...
+        mdraw = _DRAWINDEXED_RE.match(raw)
+        if mdraw and current_section is not None:
+            args = mdraw.group(1)
+            dc = DrawCall(
+                section=current_section,
+                index_in_section=index_in_section,
+                label=pending_label or "",
+                raw_args=args,
+                line_no=lineno,
+                fixed=(index_in_section == 0),
+            )
+            doc.sections.setdefault(current_section, []).append(dc)
+            index_in_section += 1
+            pending_label = None
+            continue
+
+        # 其它键值对（hash / vb0 / handling 等）→ 不进模型，扫一下 $active 赋值
+        mkv = _KV_RE.match(raw)
+        if mkv:
+            key = mkv.group(1)
+            if key.lower() == "$active":
+                doc.has_active = True
+                doc.existing_vars.add("$active")
+            pending_label = None
+            continue
+
+        pending_label = None
+
+    _flush_kb()
+
+    # 移除没有 drawindexed 的空节键
+    doc.sections = {k: v for k, v in doc.sections.items() if v}
+
+    # 触发 "用户切换条件块" 时按 (section, raw_args) 去重
+    if any("用户切换条件块" in w for w in doc.warnings):
+        for sec, calls in doc.sections.items():
+            seen_args: set[str] = set()
+            deduped: list[DrawCall] = []
+            for c in calls:
+                if c.raw_args in seen_args:
+                    continue
+                seen_args.add(c.raw_args)
+                deduped.append(c)
+            for new_idx, c in enumerate(deduped):
+                c.index_in_section = new_idx
+                c.fixed = new_idx == 0
+            doc.sections[sec] = deduped
+
+    return doc
