@@ -71,6 +71,22 @@ class AppState(QObject):
             if self._current >= len(self._groups):
                 self.set_current_group(len(self._groups) - 1)
 
+    def move_group(self, old: int, new: int) -> None:
+        """移动组顺序。new 是移动后的目标索引。"""
+        if old == new:
+            return
+        if not (0 <= old < len(self._groups) and 0 <= new < len(self._groups)):
+            return
+        current_group = self.current_group()
+        item = self._groups.pop(old)
+        self._groups.insert(new, item)
+        self.groups_changed.emit()
+        if current_group is not None:
+            try:
+                self.set_current_group(self._groups.index(current_group))
+            except ValueError:
+                self.set_current_group(-1)
+
     def current_index(self) -> int:
         return self._current
 

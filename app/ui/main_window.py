@@ -1,5 +1,6 @@
 """主窗口：FluentWindow 外壳 + 编辑器/设置 两个子界面。"""
 from __future__ import annotations
+from PySide6.QtWidgets import QApplication
 
 from qfluentwidgets import FluentIcon, FluentWindow, NavigationItemPosition
 
@@ -14,6 +15,12 @@ class MainWindow(FluentWindow):
         super().__init__()
         self.resize(1400, 860)
         self._state = AppState()
+
+        # 初始化位置
+        screen = QApplication.primaryScreen()
+        geometry = screen.availableGeometry()
+        w, h = geometry.width(), geometry.height()
+        self.move(w // 2 - self.width() // 2, h // 2 - self.height() // 2)
 
         self.editor_page = EditorPage(self._state)
         self.settings_page = SettingsPage()

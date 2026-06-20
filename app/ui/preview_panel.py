@@ -1,14 +1,16 @@
 """右下：预览面板。
 
-只读 QTextEdit，展示当前组导出的 ini 片段。
-完整文件回写在 P2 实现，本面板仅用 core.preview.render_group_snippet。
+支持两种模式：
+- 切换部分：展示当前组导出的 ini 片段。
+- 全文件：按当前 IniDocument + 全部 Group + 游戏模板渲染完整 ini。
 """
 from __future__ import annotations
 
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import QVBoxLayout, QWidget
-from qfluentwidgets import PlainTextEdit, StrongBodyLabel
+from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+from qfluentwidgets import ComboBox, PlainTextEdit, StrongBodyLabel
 
+from app.core.ini_writer import render_full_ini
 from app.core.preview import render_group_snippet
 from app.i18n.core import _
 from app.i18n.retranslatable import RetranslatableMixin
@@ -16,12 +18,17 @@ from app.ui.state import AppState
 
 
 class PreviewPanel(QWidget, RetranslatableMixin):
+    MODE_GROUP = "group"
+    MODE_FULL = "full"
+
     def __init__(self, state: AppState, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._state = state
         self._build_ui()
         self._state.groups_changed.connect(self._refresh)
         self._state.current_group_changed.connect(lambda _i: self._refresh())
+        self._state.document_changed.connect(lambda _d: self._refresh())
+        self._state.game_changed.connect(lambda _g: self._refresh())
         self._bind_i18n()
 
     def _build_ui(self) -> None:
@@ -29,8 +36,20 @@ class PreviewPanel(QWidget, RetranslatableMixin):
         root.setContentsMargins(8, 8, 8, 8)
         root.setSpacing(6)
 
+        header = QHBoxLayout()
+        header.setSpacing(8)
         self.title = StrongBodyLabel("")
-        root.addWidget(self.title)
+        header.addWidget(self.title)
+        header.addStretch(1)
+
+        self.mode_combo = ComboBox()
+        # qfluentwidgets 当前版本的 ComboBox userData/currentData 不可靠，
+        # 这里用固定 index 映射：0=切换部分，1=全文件。
+        self.mode_combo.addItem("")
+        self.mode_combo.addItem("")
+        self.mode_combo.currentIndexChanged.connect(lambda _i: self._refresh())
+        header.addWidget(self.mode_combo)
+        root.addLayout(header)
 
         self.edit = PlainTextEdit()
         self.edit.setReadOnly(True)
@@ -41,15 +60,35 @@ class PreviewPanel(QWidget, RetranslatableMixin):
         root.addWidget(self.edit, 1)
 
     def retranslate_ui(self) -> None:
-        self.title.setText(_("预览（当前组）"))
+        self.title.setText(_("预览"))
+        self.mode_combo.setItemText(0, _("切换部分"))
+        self.mode_combo.setItemText(1, _("全文件"))
         self._refresh()
 
+    def _mode(self) -> str:
+        return self.MODE_FULL if self.mode_combo.currentIndex() == 1 else self.MODE_GROUP
+
     def _refresh(self) -> None:
+        try:
+            if self._mode() == self.MODE_FULL:
+                self._refresh_full_file()
+            else:
+                self._refresh_group_snippet()
+        except Exception as e:
+            self.edit.setPlainText(_("; 预览生成失败：{err}").format(err=e))
+
+    def _refresh_group_snippet(self) -> None:
         g = self._state.current_group()
         if g is None:
             self.edit.setPlainText(_("; 尚未选择切换组"))
             return
-        try:
-            self.edit.setPlainText(render_group_snippet(g))
-        except Exception as e:  # noqa: BLE001 - 预览失败不该崩
-            self.edit.setPlainText(_("; 预览生成失败：{err}").format(err=e))
+        self.edit.setPlainText(render_group_snippet(g))
+
+    def _refresh_full_file(self) -> None:
+        doc = self._state.document()
+        if doc is None:
+            self.edit.setPlainText(_("; 尚未加载 ini"))
+            return
+        self.edit.setPlainText(
+            render_full_ini(doc, self._state.groups(), self._state.game())
+        )

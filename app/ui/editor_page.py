@@ -36,6 +36,7 @@ from app.i18n.core import _
 from app.i18n.retranslatable import RetranslatableMixin
 from app.ui.group_list import GroupList
 from app.ui.parts_pool import PartsPool
+from app.ui.group_meta_bar import GroupMetaBar
 from app.ui.preview_panel import PreviewPanel
 from app.ui.project_history_dialog import ProjectHistoryDialog
 from app.ui.stage_matrix import StageMatrix
@@ -137,18 +138,28 @@ class EditorPage(QWidget, RetranslatableMixin):
         self.group_list = GroupList(self._state)
         splitter.addWidget(self.group_list)
 
-        right = QSplitter(Qt.Vertical)
-        right.setChildrenCollapsible(False)
-        right.setHandleWidth(6)
-        right.setStyleSheet("QSplitter::handle { background: transparent; }")
+        right_container = QWidget()
+        right_layout = QVBoxLayout(right_container)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(0)
+
+        self.group_meta_bar = GroupMetaBar(self._state)
+        right_layout.addWidget(self.group_meta_bar)
+
+        right_splitter = QSplitter(Qt.Vertical)
+        right_splitter.setChildrenCollapsible(False)
+        right_splitter.setHandleWidth(6)
+        right_splitter.setStyleSheet("QSplitter::handle { background: transparent; }")
         self.stage_matrix = StageMatrix(self._state)
         self.preview = PreviewPanel(self._state)
-        right.addWidget(self.stage_matrix)
-        right.addWidget(self.preview)
-        right.setSizes([520, 320])
-        splitter.addWidget(right)
+        right_splitter.addWidget(self.stage_matrix)
+        right_splitter.addWidget(self.preview)
+        right_splitter.setSizes([520, 320])
+        right_layout.addWidget(right_splitter, 1)
 
-        splitter.setSizes([380, 280, 740])
+        splitter.addWidget(right_container)
+
+        splitter.setSizes([360, 360, 680])
         root.addWidget(splitter, 1)
 
     def retranslate_ui(self) -> None:

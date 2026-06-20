@@ -1,32 +1,58 @@
 """中栏：分组列表。
 
 每个组一张卡：组名、按键、变量、档位数、删除。点击切到当前组。
+右键弹菜单允许编辑组名、变量、按键。
 """
 from __future__ import annotations
 
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QListWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 from qfluentwidgets import (
+    Action,
     FluentIcon,
     ListWidget,
     PrimaryPushButton,
     PushButton,
+    RoundMenu,
     StrongBodyLabel,
 )
 
 from app.i18n.core import _
 from app.i18n.retranslatable import RetranslatableMixin
 from app.models import Group
+from app.ui.group_edit_dialog import GroupEditDialog
 from app.ui.state import AppState
+
+
+# 候选按键池（用户感觉自然的常见键），按优先级排序
+_KEY_POOL: list[str] = [
+    "VK_RIGHT", "VK_LEFT", "VK_UP", "VK_DOWN",
+    "VK_F1", "VK_F2", "VK_F3", "VK_F4",
+    "VK_F5", "VK_F6", "VK_F7", "VK_F8",
+    "VK_F9", "VK_F10", "VK_F11", "VK_F12",
+    "VK_HOME", "VK_END", "VK_PRIOR", "VK_NEXT",
+    "VK_RBUTTON", "VK_MBUTTON",
+]
+
+
+def _pick_unused_key(used: set[str]) -> str:
+    """从候选池里挑一个未占用的按键；都占用了就 fallback VK_RIGHT。"""
+    for k in _KEY_POOL:
+        if k not in used:
+            return k
+    return "VK_RIGHT"
 
 
 class GroupList(QWidget, RetranslatableMixin):
     def __init__(self, state: AppState, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._state = state
+        self._syncing_drag_order = False
         self._build_ui()
         self._state.groups_changed.connect(self._refresh)
         self._state.current_group_changed.connect(self._refresh_selection)
@@ -46,7 +72,19 @@ class GroupList(QWidget, RetranslatableMixin):
 
         self.list = ListWidget()
         self.list.setSelectionMode(ListWidget.SingleSelection)
+        # 允许拖动组顺序；rowsMoved 后同步到底层 AppState.groups
+        self.list.setDragEnabled(True)
+        self.list.setAcceptDrops(True)
+        self.list.setDropIndicatorShown(True)
+        self.list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.list.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.list.model().rowsMoved.connect(self._on_rows_moved)
         self.list.currentRowChanged.connect(self._on_row_changed)
+        # 右键菜单：编辑
+        self.list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.list.customContextMenuRequested.connect(self._on_context_menu)
+        # 双击也触发编辑
+        self.list.itemDoubleClicked.connect(lambda _i: self._edit_current_group())
         root.addWidget(self.list, 1)
 
         self.btn_delete = PushButton(FluentIcon.DELETE, "")
@@ -61,14 +99,101 @@ class GroupList(QWidget, RetranslatableMixin):
 
     # ------ 行为 ------
     def _on_new(self) -> None:
-        idx = len(self._state.groups()) + 1
-        g = Group(name=_("分组 {n}").format(n=idx), key="VK_RIGHT", var=f"$switch{idx}")
+        used_keys = {g.key for g in self._state.groups() if g.key}
+        used_vars = {g.var for g in self._state.groups() if g.var}
+        # 把 ini 自身已有的 [Key*] 节也算占用
+        doc = self._state.document()
+        if doc is not None:
+            for kb in doc.key_bindings:
+                if kb.key:
+                    used_keys.add(kb.key)
+                if kb.var:
+                    used_vars.add(kb.var)
+        # 变量名：从 $switch1 起向上找未占用
+        idx = 1
+        while f"$switch{idx}" in used_vars:
+            idx += 1
+        var = f"$switch{idx}"
+        # 名字编号也用同一个 idx，方便用户对应
+        name = _("分组 {n}").format(n=idx)
+        key = _pick_unused_key(used_keys)
+        g = Group(name=name, key=key, var=var)
         self._state.add_group(g)
+
+    def _on_context_menu(self, pos: QPoint) -> None:
+        item = self.list.itemAt(pos)
+        if item is None:
+            return
+        row = self.list.row(item)
+        self._state.set_current_group(row)
+
+        menu = RoundMenu(parent=self.list)
+        act_edit = Action(FluentIcon.EDIT, _("编辑（组名/变量/按键）"))
+        act_edit.triggered.connect(self._edit_current_group)
+        act_delete = Action(FluentIcon.DELETE, _("删除"))
+        act_delete.triggered.connect(self._on_delete)
+        menu.addAction(act_edit)
+        menu.addSeparator()
+        menu.addAction(act_delete)
+        menu.exec(self.list.viewport().mapToGlobal(pos), ani=True)
+
+    def _edit_current_group(self) -> None:
+        cur = self._state.current_index()
+        groups = self._state.groups()
+        if not (0 <= cur < len(groups)):
+            return
+        g = groups[cur]
+        dlg = GroupEditDialog(self.window(), g.name, g.var, g.key)
+        if not dlg.exec():
+            return
+        name, var, key = dlg.values()
+        if not name:
+            name = g.name
+        if var and not var.startswith("$"):
+            var = "$" + var
+        if not var:
+            var = g.var
+        if not key:
+            key = g.key
+        g.name = name
+        g.var = var
+        g.key = key
+        self._state.notify_group_mutated()
 
     def _on_delete(self) -> None:
         cur = self._state.current_index()
         if cur >= 0:
             self._state.remove_group(cur)
+
+    def _on_rows_moved(
+        self,
+        _source_parent,
+        source_start: int,
+        source_end: int,
+        _dest_parent,
+        dest_child: int,
+    ) -> None:
+        """用户拖动 ListWidget 行后，同步到底层 groups 顺序。
+
+        Qt 的 dest_child 是插入位置：向下移动时，源行被移除后目标索引要 -1。
+        这里只支持单行移动；多行选择已禁用。
+        """
+        if self._syncing_drag_order:
+            return
+        if source_start != source_end:
+            self._refresh()
+            return
+        old = source_start
+        new = dest_child
+        if dest_child > source_start:
+            new = dest_child - 1
+        if old == new:
+            return
+        self._syncing_drag_order = True
+        try:
+            self._state.move_group(old, new)
+        finally:
+            self._syncing_drag_order = False
 
     def _on_row_changed(self, row: int) -> None:
         self._state.set_current_group(row)
