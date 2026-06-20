@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -16,19 +16,28 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from qfluentwidgets import (
+    BodyLabel,
     CaptionLabel,
+    ComboBox,
     FluentIcon,
     InfoBar,
     InfoBarPosition,
+    MessageBox,
     PrimaryPushButton,
+    PushButton,
 )
 
+from app.core.backup import BackupError, backup_ini
+from app.core.game_template import GAME_DISPLAY_NAMES, GameKind, detect_game
 from app.core.ini_parser import parse_ini
+from app.core.ini_writer import render_full_ini
+from app.core.project import load_project, save_project
 from app.i18n.core import _
 from app.i18n.retranslatable import RetranslatableMixin
 from app.ui.group_list import GroupList
 from app.ui.parts_pool import PartsPool
 from app.ui.preview_panel import PreviewPanel
+from app.ui.project_history_dialog import ProjectHistoryDialog
 from app.ui.stage_matrix import StageMatrix
 from app.ui.state import AppState
 
@@ -41,8 +50,40 @@ class EditorPage(QWidget, RetranslatableMixin):
         self.setObjectName("editorPage")  # FluentWindow 要求每个子页面有 objectName
         self.setAcceptDrops(True)
         self._state = state
+        # 加载期间挂起持久化，避免 set_document/set_groups 在 load_ini 流程里触发的
+        # groups_changed 信号被当成"用户编辑"落盘成空工程文件
+        self._loading: bool = False
+        # 防抖 timer：groups 变化时延迟 100ms 才落盘，合并连续编辑
+        self._persist_timer = QTimer(self)
+        self._persist_timer.setSingleShot(True)
+        self._persist_timer.setInterval(100)
+        self._persist_timer.timeout.connect(self._persist_project)
         self._build_ui()
+        self._state.document_changed.connect(self._on_document_changed)
+        self._state.groups_changed.connect(self._schedule_persist)
+        self._state.game_changed.connect(lambda _g: self._schedule_persist())
         self._bind_i18n()
+
+    def _schedule_persist(self) -> None:
+        """groups_changed 信号入口：100ms 内合并多次变化。"""
+        if self._loading:
+            return
+        if self._state.document() is None:
+            return
+        self._persist_timer.start()
+
+    def _persist_project(self) -> None:
+        """真正写工程文件。失败静默（避免在频繁编辑期间不停弹错）。"""
+        doc = self._state.document()
+        if doc is None:
+            return
+        try:
+            save_project(
+                doc.path, doc.parts_fingerprint, self._state.groups(),
+                game=self._state.game().value,
+            )
+        except OSError:
+            pass
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -55,6 +96,29 @@ class EditorPage(QWidget, RetranslatableMixin):
         self.btn_open = PrimaryPushButton(FluentIcon.FOLDER, "")
         self.btn_open.clicked.connect(self._on_open)
         bar.addWidget(self.btn_open)
+
+        self.btn_save = PrimaryPushButton(FluentIcon.SAVE, "")
+        self.btn_save.clicked.connect(self._on_save)
+        self.btn_save.setEnabled(False)
+        bar.addWidget(self.btn_save)
+
+        self.btn_history = PushButton(FluentIcon.HISTORY, "")
+        self.btn_history.clicked.connect(self._on_history)
+        bar.addWidget(self.btn_history)
+
+        self.lbl_game = BodyLabel("")
+        bar.addWidget(self.lbl_game)
+        self.cb_game = ComboBox()
+        # 第 0 项 AUTO，其余按 GameKind 顺序
+        self._game_kinds: list[GameKind] = [
+            GameKind.AUTO, GameKind.HSR, GameKind.GI,
+            GameKind.HI3, GameKind.HI3P2, GameKind.ZZZ,
+        ]
+        for k in self._game_kinds:
+            self.cb_game.addItem(GAME_DISPLAY_NAMES.get(k, k.value))
+        self.cb_game.currentIndexChanged.connect(self._on_game_changed)
+        bar.addWidget(self.cb_game)
+        self._suppress_game_signal = False
 
         self.lbl_path = CaptionLabel("")
         self.lbl_path.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -89,6 +153,13 @@ class EditorPage(QWidget, RetranslatableMixin):
 
     def retranslate_ui(self) -> None:
         self.btn_open.setText(_("打开 ini"))
+        self.btn_save.setText(_("保存"))
+        self.btn_history.setText(_("工程历史"))
+        self.lbl_game.setText(_("游戏："))
+        self._suppress_game_signal = True
+        for i, k in enumerate(self._game_kinds):
+            self.cb_game.setItemText(i, _(GAME_DISPLAY_NAMES.get(k, k.value)))
+        self._suppress_game_signal = False
         if not self.lbl_path.text() or self.lbl_path.text() == _("（未加载 ini）"):
             self.lbl_path.setText(_("（未加载 ini）"))
 
@@ -99,6 +170,13 @@ class EditorPage(QWidget, RetranslatableMixin):
         )
         if path:
             self.load_ini(path)
+
+    def _on_history(self) -> None:
+        dlg = ProjectHistoryDialog(self.window())
+        if dlg.exec():
+            src = dlg.selected_source_path()
+            if src:
+                self.load_ini(src)
 
     def dragEnterEvent(self, ev: QDragEnterEvent) -> None:  # noqa: N802
         if ev.mimeData().hasUrls():
@@ -112,7 +190,86 @@ class EditorPage(QWidget, RetranslatableMixin):
                 return
         ev.ignore()
 
+    def _on_document_changed(self, doc: object) -> None:
+        self.btn_save.setEnabled(doc is not None)
+
+    def _on_game_changed(self, idx: int) -> None:
+        if self._suppress_game_signal:
+            return
+        if 0 <= idx < len(self._game_kinds):
+            self._state.set_game(self._game_kinds[idx])
+
+    def _sync_game_combo(self, kind: GameKind) -> None:
+        """根据外部设置同步下拉位置，不触发回调。"""
+        self._suppress_game_signal = True
+        try:
+            self.cb_game.setCurrentIndex(self._game_kinds.index(kind))
+        except ValueError:
+            self.cb_game.setCurrentIndex(0)
+        self._suppress_game_signal = False
+
+    def _on_save(self) -> None:
+        doc = self._state.document()
+        if doc is None:
+            return
+        try:
+            text = render_full_ini(doc, self._state.groups(), self._state.game())
+        except Exception as e:  # noqa: BLE001
+            InfoBar.error(
+                title=_("生成失败"),
+                content=str(e),
+                parent=self,
+                position=InfoBarPosition.TOP,
+                duration=4000,
+            )
+            return
+
+        # atomic 写：先写 .tmp 再 os.replace
+        target = Path(doc.path)
+        tmp = target.with_suffix(target.suffix + ".tmp")
+        try:
+            with open(tmp, "w", encoding="utf-8", newline="") as f:
+                f.write(text)
+            import os as _os
+            _os.replace(tmp, target)
+        except OSError as e:
+            # 失败时尽量清理 tmp
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
+            InfoBar.error(
+                title=_("保存失败"),
+                content=str(e),
+                parent=self,
+                position=InfoBarPosition.TOP,
+                duration=4000,
+            )
+            return
+
+        InfoBar.success(
+            title=_("已保存"),
+            content=str(target.name),
+            parent=self,
+            position=InfoBarPosition.TOP,
+            duration=2500,
+        )
+
     def load_ini(self, path: str) -> None:
+        # 整个加载流程期间挂起自动持久化，避免 set_document/set_groups 的副作用
+        # 把 .iswm.json 落盘为空 groups。流程结束后恢复，并主动落盘一次最终状态。
+        self._loading = True
+        try:
+            self._load_ini_inner(path)
+        finally:
+            self._loading = False
+        # 加载完后主动落盘一次（如果有 doc 的话）
+        if self._state.document() is not None:
+            self._persist_project()
+
+    def _load_ini_inner(self, path: str) -> None:
+        # 1. 解析
         try:
             doc = parse_ini(path)
         except Exception as e:  # noqa: BLE001
@@ -125,10 +282,85 @@ class EditorPage(QWidget, RetranslatableMixin):
             )
             return
 
+        # 2. 备份（失败直接中止，不让用户在"没安全网"的情况下编辑）
+        try:
+            result = backup_ini(doc.path)
+        except BackupError as e:
+            InfoBar.error(
+                title=_("备份失败"),
+                content=_("已中止打开。原因：{err}").format(err=e),
+                parent=self,
+                position=InfoBarPosition.TOP,
+                duration=6000,
+            )
+            return
+
+        # 3. 尝试 load_project 看是否有匹配的工程；指纹匹配则视为"已追踪"，
+        #    无需弹"切换块"提示窗——用户上次已经选择过了。
+        proj = load_project(doc.path)
+        is_tracked = (
+            proj is not None
+            and proj[2]                          # saved_fp 非空
+            and proj[2] == doc.parts_fingerprint  # 指纹匹配
+        )
+
+        # 4. 已含切换块且尚未被任何工程追踪：弹窗让用户决定是否继续
+        if doc.has_user_switch_block and not is_tracked:
+            n_keys = len(doc.key_bindings)
+            n_vars = len({kb.var for kb in doc.key_bindings})
+            mb = MessageBox(
+                _("检测到切换逻辑"),
+                _(
+                    "此 ini 似乎已含切换逻辑：{kn} 个 [Key*] 节、{vn} 个用户变量。\n\n"
+                    "继续打开会以「原始视角」展示——if 分支内的部位已按 (section, raw_args) 去重，"
+                    "每个 drawindexed 只显示一次。"
+                ).format(kn=n_keys, vn=n_vars),
+                self.window(),
+            )
+            mb.yesButton.setText(_("继续打开"))
+            mb.cancelButton.setText(_("取消"))
+            if not mb.exec():
+                # 用户取消：不加载
+                return
+
+        # 5. 注入 state
         self._state.set_document(doc)
+        # 自动识别游戏类型并同步到下拉
+        detected = detect_game(doc.raw_lines)
+        if detected != GameKind.UNKNOWN:
+            self._state.set_game(detected)
+            self._sync_game_combo(detected)
+        else:
+            self._state.set_game(GameKind.AUTO)
+            self._sync_game_combo(GameKind.AUTO)
         self.lbl_path.setText(str(doc.path))
 
-        if doc.warnings:
+        # 6. 应用刚才已经拿到的 proj 结果（指纹匹配则恢复，否则警告）
+        if proj is not None:
+            saved_groups, saved_game, saved_fp = proj
+            if saved_fp and saved_fp == doc.parts_fingerprint:
+                self._state.set_groups(saved_groups)
+                try:
+                    gk = GameKind(saved_game)
+                except ValueError:
+                    gk = GameKind.AUTO
+                if gk != GameKind.AUTO:
+                    self._state.set_game(gk)
+                    self._sync_game_combo(gk)
+            else:
+                InfoBar.warning(
+                    title=_("源 ini 已变更"),
+                    content=_(
+                        "工程文件存在但部位指纹不匹配（部位列表或顶点数变了），"
+                        "已暂不恢复旧分组。增量迁移将在后续版本提供。"
+                    ),
+                    parent=self,
+                    position=InfoBarPosition.TOP,
+                    duration=6000,
+                )
+
+        # 6. 提示：已追踪工程不重复弹解析警告（用户上次已经看过）
+        if doc.warnings and not is_tracked:
             extra = (
                 _("\n...还有 {n} 条").format(n=len(doc.warnings) - 3)
                 if len(doc.warnings) > 3 else ""
@@ -141,9 +373,12 @@ class EditorPage(QWidget, RetranslatableMixin):
                 duration=6000,
             )
         else:
+            content = str(doc.path.name)
+            if result.backed_up:
+                content += _("（备份：{p}）").format(p=result.backup_path.name)
             InfoBar.success(
                 title=_("已加载"),
-                content=str(doc.path.name),
+                content=content,
                 parent=self,
                 position=InfoBarPosition.TOP,
                 duration=2500,

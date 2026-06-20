@@ -43,8 +43,8 @@ def render_group_snippet(group: Group) -> str:
             for mi in stage:
                 if mi in member_indices:
                     m = group.members[mi]
-                    out.append(f"\t; {m.label_snapshot}")
-                    out.append(f"\t; drawindexed = <{sec}#{m.index_in_section} 原参数>")
+                    out.append(f"    ; {m.label}")
+                    out.append(f"    drawindexed = {m.raw_args}")
         out.append("endif")
         out.append("")
 

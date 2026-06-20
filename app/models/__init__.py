@@ -1,5 +1,5 @@
 """models 包导出。"""
-from .group import Group, GroupMember, SwitchProject
+from .group import Group, GroupMember
 from .ini_doc import ConstantVar, DrawCall, IniDocument, KeyBinding
 
 __all__ = [
@@ -9,5 +9,4 @@ __all__ = [
     "GroupMember",
     "IniDocument",
     "KeyBinding",
-    "SwitchProject",
 ]

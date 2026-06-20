@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QObject, Signal
 
+from app.core.game_template import GameKind
 from app.models import Group, IniDocument
 
 
@@ -18,12 +19,15 @@ class AppState(QObject):
     groups_changed = Signal()
     # 当前选中的组发生改变，payload: index（-1 表示无选中）
     current_group_changed = Signal(int)
+    # 当前游戏类型改变（用户在下拉里切换、或加载 ini 时自动识别）
+    game_changed = Signal(object)  # payload: GameKind
 
     def __init__(self) -> None:
         super().__init__()
         self._doc: IniDocument | None = None
         self._groups: list[Group] = []
         self._current: int = -1
+        self._game: GameKind = GameKind.AUTO
 
     # ---- 文档 ----
     def document(self) -> IniDocument | None:
@@ -46,6 +50,19 @@ class AppState(QObject):
         self._groups.append(group)
         self.groups_changed.emit()
         self.set_current_group(len(self._groups) - 1)
+
+    def set_groups(self, groups: list[Group]) -> None:
+        """批量替换组列表（用于从工程文件恢复时）。
+
+        会重置 current_index 到 0（若非空）或 -1（若空），并触发 groups_changed。
+        """
+        self._groups = list(groups)
+        if self._groups:
+            self._current = 0
+        else:
+            self._current = -1
+        self.groups_changed.emit()
+        self.current_group_changed.emit(self._current)
 
     def remove_group(self, idx: int) -> None:
         if 0 <= idx < len(self._groups):
@@ -73,3 +90,13 @@ class AppState(QObject):
     def notify_group_mutated(self) -> None:
         """成员/档位/属性变化后由外部调用，触发 UI 刷新。"""
         self.groups_changed.emit()
+
+    # ---- 游戏类型 ----
+    def game(self) -> GameKind:
+        return self._game
+
+    def set_game(self, game: GameKind) -> None:
+        if game == self._game:
+            return
+        self._game = game
+        self.game_changed.emit(game)

@@ -29,7 +29,11 @@ from app.models import DrawCall, IniDocument
 from app.ui.state import AppState
 
 DRAWCALL_MIME = "application/x-iniswitchmaker-drawcall"
-"""拖拽 mime：payload = 'section\\t{index_in_section}'."""
+"""拖拽 mime：payload = 'section\\tlabel\\traw_args'。
+
+部位身份由 (section, label, raw_args) 三元组确定，不用 index——index 在不同 parse
+路径下会变（含 if/elif 块再 parse 时顺序可能变）。
+"""
 
 
 class _DrawCallList(ListWidget):
@@ -46,11 +50,14 @@ class _DrawCallList(ListWidget):
         item = self.currentItem()
         if item is None:
             return
+        if not (item.flags() & Qt.ItemIsDragEnabled):
+            return  # 被禁用拖（fixed 或已被某 Group 接管）
         dc: DrawCall | None = item.data(Qt.UserRole)
         if dc is None or dc.fixed:
-            return  # fixed 不可拖
+            return
         mime = QMimeData()
-        mime.setData(DRAWCALL_MIME, f"{dc.section}\t{dc.index_in_section}".encode())
+        payload = f"{dc.section}\t{dc.label or ''}\t{dc.raw_args or ''}"
+        mime.setData(DRAWCALL_MIME, payload.encode("utf-8"))
         drag = QDrag(self)
         drag.setMimeData(mime)
         drag.exec(Qt.CopyAction)
@@ -66,6 +73,8 @@ class PartsPool(QWidget, RetranslatableMixin):
         self._sections_container: QWidget | None = None
         self._build_ui()
         self._state.document_changed.connect(self._on_document_changed)
+        # 接管状态变化（任何组的成员变化）需要重画 fixed/managed 标记
+        self._state.groups_changed.connect(self._refresh_managed_state)
         self._bind_i18n()
 
     def _build_ui(self) -> None:
@@ -104,6 +113,45 @@ class PartsPool(QWidget, RetranslatableMixin):
         self.title.setText(_("部位池"))
         self.empty_hint.setText(_("（尚未加载 ini，可拖入或用左上角按钮选择）"))
 
+    def _managed_set(self) -> set[tuple[str, str, str]]:
+        """所有当前被任意切换组接管的 (section, label, raw_args) 集合。"""
+        s: set[tuple[str, str, str]] = set()
+        for g in self._state.groups():
+            for m in g.members:
+                s.add((m.section, m.label, m.raw_args))
+        return s
+
+    def _apply_item_state(self, item: QListWidgetItem, c, managed: set[tuple[str, str, str]]) -> None:
+        """根据当前 DrawCall 状态（fixed / 已接管 / 普通）刷新 item 的字色和可拖标志。"""
+        disabled_color = Qt.lightGray if isDarkTheme() else Qt.gray
+        is_managed = (c.section, c.label or "", c.raw_args or "") in managed
+        if c.fixed:
+            lock = "🔒 "
+        elif is_managed:
+            lock = "✓ "
+        else:
+            lock = ""
+        label = c.label or _("<未命名>")
+        item.setText(f"{lock}{label}")
+        if c.fixed or is_managed:
+            item.setFlags(item.flags() & ~Qt.ItemIsDragEnabled)
+            item.setForeground(disabled_color)
+        else:
+            item.setFlags(item.flags() | Qt.ItemIsDragEnabled)
+            # 恢复主题默认前景色：清除自定义 brush
+            item.setData(Qt.ForegroundRole, None)
+
+    def _refresh_managed_state(self) -> None:
+        """组发生变化时遍历所有 item 重画接管标记。"""
+        managed = self._managed_set()
+        for lst in self._section_lists.values():
+            for row in range(lst.count()):
+                item = lst.item(row)
+                c = item.data(Qt.UserRole)
+                if c is None:
+                    continue
+                self._apply_item_state(item, c, managed)
+
     def _on_document_changed(self, doc: IniDocument | None) -> None:
         # 清空旧节列表
         for sec_list in self._section_lists.values():
@@ -122,8 +170,7 @@ class PartsPool(QWidget, RetranslatableMixin):
             return
         self.empty_hint.setVisible(False)
 
-        # fixed 部位的字色：暗色用浅灰，亮色用中灰
-        fixed_color = Qt.lightGray if isDarkTheme() else Qt.gray
+        managed = self._managed_set()
 
         insert_at = 0
         for sec_name, calls in doc.sections.items():
@@ -134,13 +181,9 @@ class PartsPool(QWidget, RetranslatableMixin):
             lst = _DrawCallList()
             lst.setMaximumHeight(min(220, 28 * len(calls) + 8))
             for c in calls:
-                lock = "🔒 " if c.fixed else ""
-                label = c.label or _("<未命名>")
-                item = QListWidgetItem(f"{lock}#{c.index_in_section}  {label}")
+                item = QListWidgetItem("")
                 item.setData(Qt.UserRole, c)
-                if c.fixed:
-                    item.setFlags(item.flags() & ~Qt.ItemIsDragEnabled)
-                    item.setForeground(fixed_color)
+                self._apply_item_state(item, c, managed)
                 lst.addItem(item)
             self._sections_layout.insertWidget(insert_at, lst)
             insert_at += 1

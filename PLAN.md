@@ -305,11 +305,19 @@ def locale_dir():
 
 ## 实施阶段
 
-- **P0** 解析器 + 数据模型，CLI 自测能正确输出 sections + drawcalls + constants + key_bindings。
-- **P1** i18n 骨架（`_`、`RetranslatableMixin`、空 .po）+ 最小 UI（三栏静态 + 单组矩阵勾选 + 预览片段）。
-- **P2** 导出器，覆盖源 ini，3DMigoto 加载验证通过。
-- **P3** 工程文件 + 备份目录。
-- **P4** 增量迁移（sha256 + 三色匹配）。
+- **P0** 解析器 + 数据模型，CLI 自测能正确输出 sections + drawcalls + constants + key_bindings。**已完成**
+- **P1** i18n 骨架（`_`、`RetranslatableMixin`、空 .po）+ 最小 UI（FluentWindow + 编辑器/设置两个子页 + 三栏（PartsPool / GroupList / StageMatrix）+ 预览片段 + 主题切换）。**已完成**
+- **P2** 整文件回写 + 备份机制 + 已含切换块 ini 的处理。详见 `.pai/plan/P2.md`。**已完成**
+    - P2-A：工程目录 `projects/ini-switch-maker/`，备份到 `backups/<stem>/<timestamp>.ini`，按内容 sha256 去重避免反复打开同一文件生成大量备份。
+    - P2-B：解析后若 `has_user_switch_block`，弹 MessageBox：①取消打开 ②继续以原始视角打开（**parse_ini 已按 (section, raw_args) 去重**，每个 drawindexed 只展示一次）。
+    - P2-C：`app/core/ini_writer.py`。输入 `IniDocument + list[Group]`，输出 UTF-8 + CRLF 完整文本。原 ini 的非切换段原样保留；被接管的 drawindexed 替换为 `if $var == n ... elif ... endif` 块；`[Constants]` / `[Present]` / `[Key*]` 增量合并。
+    - P2-D：EditorPage 顶部"保存"按钮 + `os.replace` 原子写回；失败不污染原文件。
+- **P3** 工程文件，自动持久化 Group 配置 + 游戏类型识别。详见 `.pai/plan/P3.md`。**已完成**
+    - P3-A：工程文件路径 `projects/ini-switch-maker/projects/<ini-stem>-<hash6>.iswm.json`，存 `source_ini_path / source_sha256 / groups`。
+    - P3-B：打开 ini 时自动查找配套工程文件并恢复 Group 列表（sha256 匹配上）；不匹配时弹窗提示，留待 P4 增量迁移。
+    - P3-C：任何 Group 变更（新增/改名/改按键/拖入部位/勾选档位）通过 AppState 的统一 hook 自动序列化到 .iswm.json，不需要用户手动保存。
+    - P3-D：JSON schema 版本号 `format_version: 1`，便于以后向前兼容。
+- **P4** 增量迁移（sha256 + 三色匹配）：作者更新源 ini 后，按签名比对自动迁移已有 Group。
 - **P5** 打磨：按键冲突检测、空档位提示、英文翻译补全、Fluent 控件 i18n_quirks 收尾。
 
 ## 已知风险

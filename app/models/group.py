@@ -6,16 +6,20 @@ from dataclasses import dataclass, field
 
 @dataclass
 class GroupMember:
-    """组成员 = 一个 DrawCall 的稳定引用（用于跨版本迁移）。"""
+    """组成员 = 一个 DrawCall 的稳定引用。
+
+    用 (section, label, raw_args) 作部位身份；不依赖 parser 分配的 index——
+    那个会随节内出现顺序变（用户加 if/elif 后再 parse，顺序就变了）。
+    """
 
     section: str
     """所属 TextureOverride 节名。"""
 
-    index_in_section: int
-    """该节内第几个 drawindexed（0-based）。"""
+    label: str
+    """部位名（含 "(顶点数)" 后缀）。"""
 
-    label_snapshot: str
-    """创建时的部位名快照，用于增量迁移的标签匹配。"""
+    raw_args: str
+    """drawindexed 的参数原文，如 "846, 2400, 0"。与 label 一起构成部位身份。"""
 
 
 @dataclass
@@ -36,19 +40,3 @@ class Group:
 
     stages: list[list[int]] = field(default_factory=list)
     """档位矩阵。stages[档位N] = members 中索引的列表。档 0 通常为空。"""
-
-
-@dataclass
-class SwitchProject:
-    """一个工程文件 = 一份源 ini + 一套切换组方案。"""
-
-    source_ini_name: str
-    """源 ini 文件名（不含路径），用于跨机器迁移时的人类标识。"""
-
-    source_sha256: str
-    """打开时的源 ini 内容 sha256，迁移触发依据。"""
-
-    backup_path: str
-    """工具备份目录里的副本绝对路径。"""
-
-    groups: list[Group] = field(default_factory=list)

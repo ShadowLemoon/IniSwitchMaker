@@ -123,32 +123,30 @@ class StageMatrix(QWidget, RetranslatableMixin):
             ev.ignore()
             return
         raw = ev.mimeData().data(DRAWCALL_MIME).data().decode("utf-8", errors="ignore")
-        if "\t" not in raw:
+        parts = raw.split("\t")
+        if len(parts) != 3:
             ev.ignore()
             return
-        sec, idx_str = raw.split("\t", 1)
-        try:
-            idx = int(idx_str)
-        except ValueError:
-            ev.ignore()
-            return
+        sec, label, raw_args = parts
 
+        # 在 doc 里找对应的 drawcall（按 section + raw_args）；label 仅用作 fallback
         dc: DrawCall | None = None
         for c in doc.sections.get(sec, []):
-            if c.index_in_section == idx:
+            if (c.raw_args or "") == raw_args:
                 dc = c
                 break
         if dc is None or dc.fixed:
             ev.ignore()
             return
 
+        # 去重：组内已经有这条
         for m in group.members:
-            if m.section == sec and m.index_in_section == idx:
+            if m.section == sec and m.raw_args == raw_args and m.label == label:
                 ev.acceptProposedAction()
                 return
 
         group.members.append(GroupMember(
-            section=sec, index_in_section=idx, label_snapshot=dc.label or f"#{idx}"
+            section=sec, label=label or dc.label or "", raw_args=raw_args,
         ))
         if not group.stages:
             group.stages.append([])
@@ -287,7 +285,7 @@ class StageMatrix(QWidget, RetranslatableMixin):
             for mi in member_idxs:
                 m = g.members[mi]
                 self._row_to_member.append(mi)
-                vh_labels.append(m.label_snapshot)
+                vh_labels.append(m.label)
                 for c in range(len(g.stages)):
                     cb = CheckBox()
                     cb.setChecked(mi in g.stages[c])

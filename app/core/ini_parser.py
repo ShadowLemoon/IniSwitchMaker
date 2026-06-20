@@ -1,6 +1,6 @@
 """原始 ini 解析器。
 
-识别原始 / 已手改的 ini，按"原始视角"统一展现：
+识别原始 / 已手改 / 已由 ISWM 回写过的 ini，按"原始视角"统一展现：
     - [TextureOverride*] 内的 drawindexed（含部位名）
     - [Constants] 中所有 global [persist] $var [= initial] 声明，多个 [Constants] 节合并
     - [Key*] 中的切换绑定（condition / key / type / $var = a,b,c）
@@ -9,15 +9,18 @@
     紧贴 drawindexed 上一行的注释，且匹配 "; <名字> (数字)" 模式 → 部位名。
     不匹配的注释（孤立 collection 标题等）一律忽略。
 
-每个 TextureOverride 节的第一个 drawindexed 默认 fixed=True。
+部位身份：
+    UI / 工程文件 / writer 使用 (section, label, raw_args)，不使用 index_in_section。
+    index_in_section 只保留为解析期辅助信息。
 
 警告策略：
     if/elif 条件含 $var 时警告，提示"已被手改"；
     DRAW_TYPE 等 3DMigoto 内建关键字不报。
-    一旦触发，按 (section, raw_args) 去重——多分支重复 drawindexed 只保留首次。
+    一旦触发，按 (section, label, raw_args) 去重——多分支重复 drawindexed 只保留首次。
 """
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 
@@ -246,4 +249,44 @@ def parse_ini(path: str | Path) -> IniDocument:
                 c.fixed = new_idx == 0
             doc.sections[sec] = deduped
 
+    # has_user_switch_block：检测到用户切换块（[KeyXxx] 或 if $var）就置 True
+    doc.has_user_switch_block = (
+        bool(doc.key_bindings)
+        or any("用户切换条件块" in w for w in doc.warnings)
+    )
+
+    # parts_fingerprint：业务指纹，基于部位列表
+    doc.parts_fingerprint = _compute_parts_fingerprint(doc)
+
     return doc
+
+
+def _compute_parts_fingerprint(doc: IniDocument) -> str:
+    """对 (section_name, {(label, raw_args), ...}) 计算稳定的 sha256。
+
+    指纹只关心"该 section 里有哪些部位"这个集合，不关心：
+        - 部位在节内的顺序
+        - parser 分配的 index_in_section（不同 parse 路径下可能不同）
+        - 注释、空行、if/elif 块结构
+
+    实现：section 名字典序；每个 section 内 calls 按 (归一化 label, 归一化 args)
+    字典序排，然后逐条 hash。
+    """
+    h = hashlib.sha256()
+    for sec_name in sorted(doc.sections.keys()):
+        h.update(b"[")
+        h.update(sec_name.encode("utf-8"))
+        h.update(b"]\n")
+        normalized = sorted(
+            (
+                (c.label or "").strip().casefold(),
+                (c.raw_args or "").strip().casefold(),
+            )
+            for c in doc.sections[sec_name]
+        )
+        for label, args in normalized:
+            h.update(label.encode("utf-8"))
+            h.update(b"\t")
+            h.update(args.encode("utf-8"))
+            h.update(b"\n")
+    return h.hexdigest()

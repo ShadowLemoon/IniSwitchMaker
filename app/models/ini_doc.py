@@ -86,6 +86,17 @@ class IniDocument:
     raw_lines: list[str]
     """原始行（不含行尾）。用于回写时精确插入/替换。"""
 
+    parts_fingerprint: str = ""
+    """业务指纹：基于"所有 TextureOverride 节 + 每个节的部位列表 + 每个部位的 (label, raw_args)"
+    计算的 sha256。用于工程文件匹配：
+
+    - 同一 ini 多次保存（加 if/elif 块、增减空行注释）→ 指纹不变 → 工程文件能恢复
+    - 部位列表变了（vertex 数变、新增/删除部位）→ 指纹变 → 提示用户增量迁移
+    """
+
+    has_user_switch_block: bool = False
+    """是否检测到用户定义的 `$var` 切换块（已有 [KeyXxx] 或 if $xxx）。用于打开时弹窗确认。"""
+
     sections: dict[str, list[DrawCall]] = field(default_factory=dict)
     """节名 → 该节内 drawindexed 列表（按出现顺序）。仅记录含至少一个 drawindexed 的节。"""
 
