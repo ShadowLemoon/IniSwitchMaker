@@ -61,15 +61,24 @@ def _group_to_dict(g: Group) -> dict:
     }
 
 
+def _dict_to_member(m: dict) -> GroupMember | None:
+    if not isinstance(m, dict):
+        return None
+    section = m.get("section", "")
+    raw_args = m.get("raw_args", "")
+    if not section or not raw_args:
+        return None
+    return GroupMember(
+        section=section,
+        label=m.get("label", ""),
+        raw_args=raw_args,
+    )
+
+
 def _dict_to_group(d: dict) -> Group:
     members = [
-        GroupMember(
-            section=m.get("section", ""),
-            label=m.get("label", ""),
-            raw_args=m.get("raw_args", ""),
-        )
-        for m in d.get("members", [])
-        if isinstance(m, dict) and m.get("section") and m.get("raw_args")
+        member for member in (_dict_to_member(m) for m in d.get("members", []))
+        if member is not None
     ]
     return Group(
         name=d.get("name", ""),
@@ -85,6 +94,7 @@ def save_project(
     parts_fingerprint: str,
     groups: list[Group],
     game: str = "auto",
+    fixed_members: list[GroupMember] | None = None,
 ) -> Path:
     """atomic 写工程文件。"""
     target = project_path_for(ini_path)
@@ -94,6 +104,7 @@ def save_project(
         "parts_fingerprint": parts_fingerprint,
         "saved_at": _dt.datetime.now().astimezone().isoformat(timespec="seconds"),
         "game": game,
+        "fixed_members": [dataclasses.asdict(m) for m in (fixed_members or [])],
         "groups": [_group_to_dict(g) for g in groups],
     }
     tmp = target.with_suffix(target.suffix + ".tmp")
@@ -102,8 +113,8 @@ def save_project(
     return target
 
 
-def load_project(ini_path: Path) -> tuple[list[Group], str, str] | None:
-    """加载工程文件。返回 (groups, game, parts_fingerprint) 或 None（无文件）。
+def load_project(ini_path: Path) -> tuple[list[Group], list[GroupMember], str, str] | None:
+    """加载工程文件。返回 (groups, fixed_members, game, parts_fingerprint) 或 None（无文件）。
 
     JSON 损坏：把原文件改名 .broken-<timestamp>，返回 None。
     """
@@ -128,11 +139,16 @@ def load_project(ini_path: Path) -> tuple[list[Group], str, str] | None:
         return None
     try:
         groups = [_dict_to_group(d) for d in groups_raw if isinstance(d, dict)]
+        fixed_raw = data.get("fixed_members", [])
+        fixed_members = [
+            member for member in (_dict_to_member(m) for m in fixed_raw)
+            if member is not None
+        ] if isinstance(fixed_raw, list) else []
     except (TypeError, ValueError, KeyError):
         return None
     game = str(data.get("game", "auto"))
     fp = str(data.get("parts_fingerprint", ""))
-    return groups, game, fp
+    return groups, fixed_members, game, fp
 
 
 @dataclasses.dataclass(frozen=True)

@@ -1,7 +1,6 @@
 """左栏：部位池。
 
 按 TextureOverride 节折叠展示所有 DrawCall，支持：
-    - 段首 fixed 部位灰锁、不可拖
     - 拖拽部位卡片到右栏矩阵（mime = DRAWCALL_MIME）
 ini 的打开/拖入由主窗口统一接管。
 """
@@ -15,8 +14,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from qfluentwidgets import (
+    Action,
     CaptionLabel,
+    FluentIcon,
     ListWidget,
+    RoundMenu,
     ScrollArea,
     StrongBodyLabel,
     SubtitleLabel,
@@ -25,7 +27,7 @@ from qfluentwidgets import (
 
 from app.i18n.core import _
 from app.i18n.retranslatable import RetranslatableMixin
-from app.models import DrawCall, IniDocument
+from app.models import DrawCall, GroupMember, IniDocument
 from app.ui.state import AppState
 
 DRAWCALL_MIME = "application/x-iniswitchmaker-drawcall"
@@ -51,9 +53,9 @@ class _DrawCallList(ListWidget):
         if item is None:
             return
         if not (item.flags() & Qt.ItemIsDragEnabled):
-            return  # 被禁用拖（fixed 或已被某 Group 接管）
+            return  # 被禁用拖（已被某 Group 接管）
         dc: DrawCall | None = item.data(Qt.UserRole)
-        if dc is None or dc.fixed:
+        if dc is None:
             return
         mime = QMimeData()
         payload = f"{dc.section}\t{dc.label or ''}\t{dc.raw_args or ''}"
@@ -73,7 +75,7 @@ class PartsPool(QWidget, RetranslatableMixin):
         self._sections_container: QWidget | None = None
         self._build_ui()
         self._state.document_changed.connect(self._on_document_changed)
-        # 接管状态变化（任何组的成员变化）需要重画 fixed/managed 标记
+        # 接管状态变化（任何组的成员变化）需要重画 managed 标记
         self._state.groups_changed.connect(self._refresh_managed_state)
         self._bind_i18n()
 
@@ -114,26 +116,23 @@ class PartsPool(QWidget, RetranslatableMixin):
         self.empty_hint.setText(_("（尚未加载 ini，可拖入或用左上角按钮选择）"))
 
     def _managed_set(self) -> set[tuple[str, str, str]]:
-        """所有当前被任意切换组接管的 (section, label, raw_args) 集合。"""
+        """所有当前被任意切换组或常显集合接管的 (section, label, raw_args) 集合。"""
         s: set[tuple[str, str, str]] = set()
         for g in self._state.groups():
             for m in g.members:
                 s.add((m.section, m.label, m.raw_args))
+        for m in self._state.fixed_members():
+            s.add((m.section, m.label, m.raw_args))
         return s
 
     def _apply_item_state(self, item: QListWidgetItem, c, managed: set[tuple[str, str, str]]) -> None:
-        """根据当前 DrawCall 状态（fixed / 已接管 / 普通）刷新 item 的字色和可拖标志。"""
+        """根据当前 DrawCall 状态（已接管 / 普通）刷新 item 的字色和可拖标志。"""
         disabled_color = Qt.lightGray if isDarkTheme() else Qt.gray
         is_managed = (c.section, c.label or "", c.raw_args or "") in managed
-        if c.fixed:
-            lock = "🔒 "
-        elif is_managed:
-            lock = "✓ "
-        else:
-            lock = ""
+        lock = "✓ " if is_managed else ""
         label = c.label or _("<未命名>")
         item.setText(f"{lock}{label}")
-        if c.fixed or is_managed:
+        if is_managed:
             item.setFlags(item.flags() & ~Qt.ItemIsDragEnabled)
             item.setForeground(disabled_color)
         else:
@@ -151,6 +150,27 @@ class PartsPool(QWidget, RetranslatableMixin):
                 if c is None:
                     continue
                 self._apply_item_state(item, c, managed)
+
+    def _show_part_context_menu(self, lst: _DrawCallList, pos) -> None:
+        item = lst.itemAt(pos)
+        if item is None:
+            return
+        c: DrawCall | None = item.data(Qt.UserRole)
+        if c is None:
+            return
+        member = GroupMember(
+            section=c.section,
+            label=c.label or "",
+            raw_args=c.raw_args or "",
+        )
+        is_fixed = self._state.is_fixed_member(member)
+        menu = RoundMenu(parent=lst)
+        icon = FluentIcon.UNPIN if is_fixed else FluentIcon.PIN
+        action_text = _("移出常显") if is_fixed else _("加入常显")
+        act = Action(icon, action_text)
+        act.triggered.connect(lambda: self._state.toggle_fixed_member(member))
+        menu.addAction(act)
+        menu.exec(lst.viewport().mapToGlobal(pos), ani=True)
 
     def _on_document_changed(self, doc: IniDocument | None) -> None:
         # 清空旧节列表
@@ -179,6 +199,10 @@ class PartsPool(QWidget, RetranslatableMixin):
             insert_at += 1
 
             lst = _DrawCallList()
+            lst.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            lst.customContextMenuRequested.connect(
+                lambda pos, list_widget=lst: self._show_part_context_menu(list_widget, pos)
+            )
             lst.setMaximumHeight(min(220, 28 * len(calls) + 8))
             for c in calls:
                 item = QListWidgetItem("")

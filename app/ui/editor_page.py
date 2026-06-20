@@ -82,6 +82,7 @@ class EditorPage(QWidget, RetranslatableMixin):
             save_project(
                 doc.path, doc.parts_fingerprint, self._state.groups(),
                 game=self._state.game().value,
+                fixed_members=self._state.fixed_members(),
             )
         except OSError:
             pass
@@ -311,8 +312,8 @@ class EditorPage(QWidget, RetranslatableMixin):
         proj = load_project(doc.path)
         is_tracked = (
             proj is not None
-            and proj[2]                          # saved_fp 非空
-            and proj[2] == doc.parts_fingerprint  # 指纹匹配
+            and proj[3]                          # saved_fp 非空
+            and proj[3] == doc.parts_fingerprint  # 指纹匹配
         )
 
         # 4. 已含切换块且尚未被任何工程追踪：弹窗让用户决定是否继续
@@ -348,9 +349,10 @@ class EditorPage(QWidget, RetranslatableMixin):
 
         # 6. 应用刚才已经拿到的 proj 结果（指纹匹配则恢复，否则警告）
         if proj is not None:
-            saved_groups, saved_game, saved_fp = proj
+            saved_groups, saved_fixed_members, saved_game, saved_fp = proj
             if saved_fp and saved_fp == doc.parts_fingerprint:
                 self._state.set_groups(saved_groups)
+                self._state.set_fixed_members(saved_fixed_members)
                 try:
                     gk = GameKind(saved_game)
                 except ValueError:

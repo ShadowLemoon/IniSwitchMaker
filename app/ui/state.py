@@ -7,7 +7,7 @@ from __future__ import annotations
 from PySide6.QtCore import QObject, Signal
 
 from app.core.game_template import GameKind
-from app.models import Group, IniDocument
+from app.models import Group, GroupMember, IniDocument
 
 
 class AppState(QObject):
@@ -26,6 +26,7 @@ class AppState(QObject):
         super().__init__()
         self._doc: IniDocument | None = None
         self._groups: list[Group] = []
+        self._fixed_members: list[GroupMember] = []
         self._current: int = -1
         self._game: GameKind = GameKind.AUTO
 
@@ -35,8 +36,9 @@ class AppState(QObject):
 
     def set_document(self, doc: IniDocument | None) -> None:
         self._doc = doc
-        # 切换 ini 时清空组
+        # 切换 ini 时清空组和常显成员
         self._groups = []
+        self._fixed_members = []
         self._current = -1
         self.document_changed.emit(doc)
         self.groups_changed.emit()
@@ -105,6 +107,35 @@ class AppState(QObject):
 
     def notify_group_mutated(self) -> None:
         """成员/档位/属性变化后由外部调用，触发 UI 刷新。"""
+        self.groups_changed.emit()
+
+    # ---- 常显成员 ----
+    def fixed_members(self) -> list[GroupMember]:
+        return self._fixed_members
+
+    def set_fixed_members(self, members: list[GroupMember]) -> None:
+        self._fixed_members = list(members)
+        self.groups_changed.emit()
+
+    def is_fixed_member(self, member: GroupMember) -> bool:
+        return any(
+            m.section == member.section
+            and m.label == member.label
+            and m.raw_args == member.raw_args
+            for m in self._fixed_members
+        )
+
+    def toggle_fixed_member(self, member: GroupMember) -> None:
+        for i, m in enumerate(self._fixed_members):
+            if (
+                m.section == member.section
+                and m.label == member.label
+                and m.raw_args == member.raw_args
+            ):
+                del self._fixed_members[i]
+                self.groups_changed.emit()
+                return
+        self._fixed_members.append(member)
         self.groups_changed.emit()
 
     # ---- 游戏类型 ----

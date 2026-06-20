@@ -226,7 +226,7 @@ class StageMatrix(QWidget, RetranslatableMixin):
             if (c.raw_args or "") == raw_args:
                 dc = c
                 break
-        if dc is None or dc.fixed:
+        if dc is None:
             ev.ignore()
             return
 
