@@ -307,26 +307,29 @@ def locale_dir():
 
 - **P0** 解析器 + 数据模型，CLI 自测能正确输出 sections + drawcalls + constants + key_bindings。**已完成**
 - **P1** i18n 骨架（`_`、`RetranslatableMixin`、空 .po）+ 最小 UI（FluentWindow + 编辑器/设置两个子页 + 三栏（PartsPool / GroupList / StageMatrix）+ 预览片段 + 主题切换）。**已完成**
-- **P2** 整文件回写 + 备份机制 + 已含切换块 ini 的处理。详见 `.pai/plan/P2.md`。**已完成**
-    - P2-A：工程目录 `projects/ini-switch-maker/`，备份到 `backups/<stem>/<timestamp>.ini`，按内容 sha256 去重避免反复打开同一文件生成大量备份。
-    - P2-B：解析后若 `has_user_switch_block`，弹 MessageBox：①取消打开 ②继续以原始视角打开（**parse_ini 已按 (section, raw_args) 去重**，每个 drawindexed 只展示一次）。
-    - P2-C：`app/core/ini_writer.py`。输入 `IniDocument + list[Group] + GameKind`，输出 UTF-8 + CRLF 完整文本。原 ini 头部注释保留；`[Constants]` / `[Key*]` / `[Present]` 按 XXMITools 模板重组到 `; Constants` 段下；`TextureOverride` 只管理含 `match_first_index` 的部位节；被接管的 drawindexed 替换为 `if $var == n / elif / endif` 块；`$active = 1` 按游戏模板放到正确的 Blend/Position 节。
-    - P2-D：EditorPage 顶部“保存”按钮 + `.tmp` 后 `os.replace` 原子写回；失败不污染原文件。
-    - P2-E：适配 XXMITools 多游戏模板：HSR/ZZZ 优先 Blend 节，GI/HI3/HI3P2 使用 Position 节；提供 `GameKind` 与自动识别。
+- **P2** 整文件回写 + 备份机制 + 已含切换块 ini 的处理。详见 `.pai/plan/P2.md` 和 `docs/WRITEBACK_POLICY.md`。**已完成**
+    - P2-A：工程目录 `projects/ini-switch-maker/`，备份到 `backups/<stem>/<timestamp>.ini`，备份模块内部按内容 sha256 去重。
+    - P2-B：未追踪 ini 若检测到 `$var` 切换逻辑，弹窗提示；已追踪且 `parts_fingerprint` 匹配的工程不弹切换逻辑/解析警告。
+    - P2-C：`app/core/ini_writer.py`。保存前删除旧 `ISWM BEGIN/END` 托管区；新 `HEADER` 插到第一个 `; Constants -----` 上方，找不到则插文件头；`SECTION` 只包本工具管理的 drawindexed 区。
+    - P2-D：原文件已有 `[Constants]/[Present]/[Key*]` 不搬运、不删除；只扫描已有变量用于冲突检查。切换变量若与原 `[Constants]` 重复，阻止保存并提示改变量名。
+    - P2-E：`TextureOverride` 节内保留所有非 drawindexed 原逻辑；原 drawindexed 和紧贴上一行部位注释移入 ISWM SECTION 重建；输出缩进统一 4 空格。
+    - P2-F：`$active = 1` 不包区间；目标节已有则跳过，没有则补到目标节末尾。HSR/ZZZ 优先 Blend，GI/HI3/HI3P2 优先 Position。
+    - P2-G：原外部 if 块因 drawindexed 被接管后留下的空 if/空分支会保守清理；复杂条件、else、嵌套 if 和含真实命令的逻辑不自动改写。
+    - P2-H：EditorPage 顶部“保存”按钮 + `.tmp` 后 `os.replace` 原子写回；失败不污染原文件。
 - **P3** 工程文件，自动持久化 Group 配置 + 游戏类型识别 + 工程历史。详见 `.pai/plan/P3.md`。**已完成**
-    - P3-A：工程文件路径 `projects/ini-switch-maker/projects/<ini-stem>-<hash6>.iswm.json`，存 `source_ini_path / source_sha256 / game / groups`。
-    - P3-B：打开 ini 时自动查找配套工程文件并恢复 Group 列表和游戏类型（sha256 匹配上）；不匹配时弹窗提示，留待 P4 增量迁移。
-    - P3-C：任何 Group 变更（新增/改名/改按键/拖入部位/勾选档位/排序/游戏类型变更）通过 AppState 的统一 hook 防抖序列化到 `.iswm.json`，不需要用户手动保存工程。
+    - P3-A：工程文件路径 `projects/ini-switch-maker/projects/<ini-stem>-<hash6>.iswm.json`，存 `source_ini_path / parts_fingerprint / game / groups / fixed_members`。
+    - P3-B：打开 ini 时按 `parts_fingerprint` 恢复 Group、常显成员和游戏类型；指纹不匹配则不恢复，不提供旧工程强制恢复。
+    - P3-C：任何 Group、常显成员或游戏类型变更通过 AppState 的统一 hook 防抖序列化到 `.iswm.json`，不需要用户手动保存工程。
     - P3-D：JSON schema 版本号 `format_version: 1`，损坏 JSON 自动改名为 `.broken-<timestamp>` 兜底。
     - P3-E：工程历史弹窗支持列出工程、打开、刷新、删除。
 - **P3.5** UI 交互与 Fluent 打磨。详见 `docs/UI_OPTIMIZATIONS.md`。**已完成**
-    - PartsPool：fixed 锁定、已接管部位置灰/禁拖/✓ 标记，随 groups_changed 自动刷新。
+    - PartsPool：已接管和常显部位置灰/禁拖/✓ 标记，右键 Fluent 菜单加入/移出常显，随 groups_changed 自动刷新。
     - GroupList：右键 Fluent 菜单、双击编辑、自动避开已占用按键、变量名自动补 `$`、组列表拖动排序并同步底层数据。
     - GroupMetaBar：右栏顶部独立元数据输入条，直接编辑组名/按键/变量名。
     - StageMatrix：按 section 分组显示；行头/列表头右键菜单；行列拖动重排；删除二次确认；标题行禁 hover；固定行列尺寸；内部网格线与表头颜色一致。
     - ProjectHistoryDialog：由原生 QDialog 改为 Fluent MessageBoxBase，解决暗色/亮色主题不一致。
-- **P4** 增量迁移（sha256 + 三色匹配）：作者更新源 ini 后，按签名比对自动迁移已有 Group。
-- **P5** 质量收尾：按键合法性/冲突提示、变量名冲突提示、空档位提示、英文翻译补全、手动测试清单和打包路径检查。
+- **P4** 增量迁移（基于 parts_fingerprint/部位签名）：作者更新源 ini 后，按 `(section, label, raw_args)` 尽量迁移已有 Group；当前不兼容旧工程 schema。
+- **P5** 质量收尾：按键合法性/冲突提示、空档位提示、英文翻译补全、手动测试清单和打包路径检查。
 
 ## 已知风险
 
