@@ -105,6 +105,135 @@ def _append_with_single_blank(new_lines: list[str], block: list[str]) -> None:
     new_lines.append("")
 
 
+def _drop_empty_if_blocks(lines: list[str]) -> list[str]:
+    """删除 drawindexed 被接管后留下的空条件块 / 空分支。
+
+    保守规则：
+    - 整个 if 块只剩 if/elif/else/endif/空行：整块删除。
+    - 简单 `$var == value` 的 switch 链里，空 if/elif 分支会删除；首个保留分支若是 elif，提升为 if。
+    - 有 else 或复杂条件时不做分支级改写，避免改变用户逻辑。
+    """
+    def is_if_start(line: str) -> bool:
+        return line.strip().lower().startswith("if ")
+
+    def is_elif(line: str) -> bool:
+        return line.strip().lower().startswith("elif ")
+
+    def is_else(line: str) -> bool:
+        return line.strip().lower() == "else"
+
+    def is_if_end(line: str) -> bool:
+        return line.strip().lower() == "endif"
+
+    def is_branch_marker(line: str) -> bool:
+        s = line.strip().lower()
+        return s == "" or s.startswith("if ") or s.startswith("elif ") or s == "else" or s == "endif"
+
+    def simple_switch_condition(line: str) -> tuple[str, str] | None:
+        m = re.match(r"\s*(?:if|elif)\s+(\$[A-Za-z_][A-Za-z0-9_]*)\s*==\s*(\S+)\s*$", line)
+        if not m:
+            return None
+        return m.group(1), m.group(2)
+
+    def promote_elif_to_if(line: str) -> str:
+        return re.sub(r"^(\s*)elif\s+", r"\1if ", line, count=1)
+
+    def prune_empty_branches(block: list[str]) -> tuple[list[str], bool]:
+        # 不处理嵌套 if，避免误改复杂用户逻辑。
+        nested_depth = 0
+        for line in block[1:-1]:
+            if is_if_start(line):
+                nested_depth += 1
+            elif is_if_end(line):
+                nested_depth -= 1
+            if nested_depth > 0:
+                return block, False
+
+        marker_indexes = [0]
+        for idx in range(1, len(block) - 1):
+            if is_elif(block[idx]) or is_else(block[idx]):
+                marker_indexes.append(idx)
+        marker_indexes.append(len(block) - 1)  # endif
+
+        branches: list[tuple[str, str, list[str]]] = []
+        for idx, marker_idx in enumerate(marker_indexes[:-1]):
+            marker = block[marker_idx]
+            content = block[marker_idx + 1:marker_indexes[idx + 1]]
+            kind = "if" if is_if_start(marker) else "elif" if is_elif(marker) else "else"
+            branches.append((kind, marker, content))
+
+        kept = [b for b in branches if any(line.strip() for line in b[2])]
+        if len(kept) == len(branches):
+            return block, False
+        if not kept:
+            return [], True
+
+        # else 参与时，删除它前面的空分支会扩大 else 覆盖范围；不自动改写。
+        if any(kind == "else" for kind, _, _ in branches):
+            return block, False
+
+        conds = [simple_switch_condition(marker) for kind, marker, _ in branches if kind in {"if", "elif"}]
+        if any(c is None for c in conds):
+            return block, False
+        switch_vars = {c[0] for c in conds if c is not None}
+        if len(switch_vars) != 1:
+            return block, False
+
+        new_block: list[str] = []
+        for idx, (kind, marker, content) in enumerate(kept):
+            if idx == 0 and kind == "elif":
+                marker = promote_elif_to_if(marker)
+            new_block.append(marker)
+            new_block.extend(content)
+        new_block.append(block[-1])
+        return new_block, True
+
+    out = list(lines)
+    changed = True
+    while changed:
+        changed = False
+        result: list[str] = []
+        i = 0
+        while i < len(out):
+            if not is_if_start(out[i]):
+                result.append(out[i])
+                i += 1
+                continue
+
+            depth = 0
+            end_idx: int | None = None
+            for j in range(i, len(out)):
+                if is_if_start(out[j]):
+                    depth += 1
+                elif is_if_end(out[j]):
+                    depth -= 1
+                    if depth == 0:
+                        end_idx = j
+                        break
+
+            if end_idx is None:
+                result.append(out[i])
+                i += 1
+                continue
+
+            block = out[i:end_idx + 1]
+            if all(is_branch_marker(line) for line in block):
+                changed = True
+                i = end_idx + 1
+                continue
+
+            pruned, did_prune = prune_empty_branches(block)
+            if did_prune:
+                changed = True
+                result.extend(pruned)
+            else:
+                result.extend(block)
+            i = end_idx + 1
+
+        out = result
+    return out
+
+
 def _build_textureoverride_section(
     section_name: str,
     raw_lines: list[str],
@@ -148,6 +277,9 @@ def _build_textureoverride_section(
             continue
 
         out.append(raw_lines[i])
+
+    # 原始 drawindexed 被移走后，外部手写切换块可能只剩 if/elif/endif 空壳，清掉。
+    out = [out[0], *_drop_empty_if_blocks(out[1:])]
 
     # 所有 drawcall 都进入本工具重建区。
     # 下次保存会先删除这段，避免变量名/Key/分组残留。
