@@ -3,3 +3,5 @@ __pycache__/
 .vscode/
 .pai/
 projects/
+deploy/dist/
+deploy/build/
