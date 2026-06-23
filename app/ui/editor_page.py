@@ -27,11 +27,11 @@ from qfluentwidgets import (
     PushButton,
 )
 
-from app.core.backup import BackupError, backup_ini
 from app.core.game_template import GAME_DISPLAY_NAMES, GameKind, detect_game
 from app.core.ini_parser import parse_ini
 from app.core.ini_writer import render_full_ini
 from app.core.project import load_project, save_project
+from app.core.rollback import RollbackError, create_rollback_point, restore_rollback_point
 from app.i18n.core import _
 from app.i18n.retranslatable import RetranslatableMixin
 from app.ui.group_list import GroupList
@@ -39,6 +39,7 @@ from app.ui.parts_pool import PartsPool
 from app.ui.group_meta_bar import GroupMetaBar
 from app.ui.preview_panel import PreviewPanel
 from app.ui.project_history_dialog import ProjectHistoryDialog
+from app.ui.rollback_history_dialog import RollbackHistoryDialog
 from app.ui.stage_matrix import StageMatrix
 from app.ui.state import AppState
 
@@ -108,6 +109,11 @@ class EditorPage(QWidget, RetranslatableMixin):
         self.btn_history.clicked.connect(self._on_history)
         bar.addWidget(self.btn_history)
 
+        self.btn_rollback = PushButton(FluentIcon.RETURN, "")
+        self.btn_rollback.clicked.connect(self._on_rollback_history)
+        self.btn_rollback.setEnabled(False)
+        bar.addWidget(self.btn_rollback)
+
         self.lbl_game = BodyLabel("")
         bar.addWidget(self.lbl_game)
         self.cb_game = ComboBox()
@@ -167,6 +173,7 @@ class EditorPage(QWidget, RetranslatableMixin):
         self.btn_open.setText(_("打开 ini"))
         self.btn_save.setText(_("保存"))
         self.btn_history.setText(_("工程历史"))
+        self.btn_rollback.setText(_("回滚历史"))
         self.lbl_game.setText(_("游戏："))
         self._suppress_game_signal = True
         for i, k in enumerate(self._game_kinds):
@@ -190,6 +197,49 @@ class EditorPage(QWidget, RetranslatableMixin):
             if src:
                 self.load_ini(src)
 
+    def _on_rollback_history(self) -> None:
+        doc = self._state.document()
+        if doc is None:
+            InfoBar.warning(
+                title=_("未加载 ini"),
+                content=_("请先打开一个 ini。"),
+                parent=self,
+                position=InfoBarPosition.TOP,
+                duration=2500,
+            )
+            return
+
+        dlg = RollbackHistoryDialog(doc.path, self.window())
+        if not dlg.exec():
+            return
+        entry = dlg.selected_entry()
+        if entry is None:
+            return
+
+        mb = MessageBox(
+            _("确认恢复"),
+            _("将用选中的历史版本覆盖当前 ini。\n恢复前会自动保存当前版本，因此可以撤销。"),
+            self.window(),
+        )
+        mb.yesButton.setText(_("恢复"))
+        mb.cancelButton.setText(_("取消"))
+        if not mb.exec():
+            return
+
+        try:
+            create_rollback_point(doc.path, "before_restore")
+            restore_rollback_point(entry)
+        except RollbackError as e:
+            InfoBar.error(
+                title=_("恢复失败"),
+                content=str(e),
+                parent=self,
+                position=InfoBarPosition.TOP,
+                duration=5000,
+            )
+            return
+        self.load_ini(str(doc.path))
+
     def dragEnterEvent(self, ev: QDragEnterEvent) -> None:  # noqa: N802
         if ev.mimeData().hasUrls():
             ev.acceptProposedAction()
@@ -203,7 +253,9 @@ class EditorPage(QWidget, RetranslatableMixin):
         ev.ignore()
 
     def _on_document_changed(self, doc: object) -> None:
-        self.btn_save.setEnabled(doc is not None)
+        has_doc = doc is not None
+        self.btn_save.setEnabled(has_doc)
+        self.btn_rollback.setEnabled(has_doc)
 
     def _on_game_changed(self, idx: int) -> None:
         if self._suppress_game_signal:
@@ -236,8 +288,21 @@ class EditorPage(QWidget, RetranslatableMixin):
             )
             return
 
-        # atomic 写：先写 .tmp 再 os.replace
+        # 覆盖源 ini 前先创建回滚点；失败则中止保存。
         target = Path(doc.path)
+        try:
+            rollback = create_rollback_point(target, "before_save")
+        except RollbackError as e:
+            InfoBar.error(
+                title=_("创建回滚点失败"),
+                content=str(e),
+                parent=self,
+                position=InfoBarPosition.TOP,
+                duration=5000,
+            )
+            return
+
+        # atomic 写：先写 .tmp 再 os.replace
         tmp = target.with_suffix(target.suffix + ".tmp")
         try:
             with open(tmp, "w", encoding="utf-8", newline="") as f:
@@ -262,7 +327,9 @@ class EditorPage(QWidget, RetranslatableMixin):
 
         InfoBar.success(
             title=_("已保存"),
-            content=str(target.name),
+            content=_("{name}（回滚点：{rollback}）").format(
+                name=str(target.name), rollback=rollback.ini_path.name,
+            ),
             parent=self,
             position=InfoBarPosition.TOP,
             duration=2500,
@@ -294,20 +361,7 @@ class EditorPage(QWidget, RetranslatableMixin):
             )
             return
 
-        # 2. 备份（失败直接中止，不让用户在"没安全网"的情况下编辑）
-        try:
-            result = backup_ini(doc.path)
-        except BackupError as e:
-            InfoBar.error(
-                title=_("备份失败"),
-                content=_("已中止打开。原因：{err}").format(err=e),
-                parent=self,
-                position=InfoBarPosition.TOP,
-                duration=6000,
-            )
-            return
-
-        # 3. 尝试 load_project 看是否有匹配的工程；指纹匹配则视为"已追踪"，
+        # 2. 尝试 load_project 看是否有匹配的工程；指纹匹配则视为"已追踪"，
         #    无需弹"切换块"提示窗——用户上次已经选择过了。
         proj = load_project(doc.path)
         is_tracked = (
@@ -386,12 +440,9 @@ class EditorPage(QWidget, RetranslatableMixin):
                 duration=6000,
             )
         else:
-            content = str(doc.path.name)
-            if result.backed_up:
-                content += _("（备份：{p}）").format(p=result.backup_path.name)
             InfoBar.success(
                 title=_("已加载"),
-                content=content,
+                content=str(doc.path.name),
                 parent=self,
                 position=InfoBarPosition.TOP,
                 duration=2500,

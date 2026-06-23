@@ -42,8 +42,7 @@ IniSwitchMaker/
 │   ├── app.pot
 │   ├── zh_CN/LC_MESSAGES/app.po + app.mo
 │   └── en_US/LC_MESSAGES/app.po + app.mo
-├── backups/                    # 源 ini 备份（工具自管，不动 mod 目录）
-└── projects/                   # 用户保存的 .switchproj.json
+└── projects/                   # 工程文件与回滚点（工具自管，不动 mod 目录）
 ```
 
 ## 解析器边界（ini_parser）
@@ -154,8 +153,8 @@ class Group:
 @dataclass
 class SwitchProject:
     source_ini_name: str
-    source_sha256: str
-    backup_path: str         # 工具备份目录里的副本
+    source_sha256: str         # 历史草案字段；当前工程匹配不使用文件 sha256
+    rollback_path: str         # 可选：工具回滚点里的源 ini 副本
     groups: list[Group]
 ```
 
@@ -177,7 +176,7 @@ class SwitchProject:
 - 矩阵：行按 `BodyA / BodyB / BodyC` 自然分块，列为档位 0..N，单元格 = QCheckBox。`[+ 新增档位]`。
 - 底部 PreviewPanel：实时显示该组导出的 ini 片段。
 
-**全局工具栏**：打开 ini、保存工程、导出（覆盖源 ini）、还原备份、设置（语言切换）。
+**全局工具栏**：打开 ini、保存（覆盖源 ini 前创建回滚点）、工程历史、回滚历史、设置（语言切换）。
 
 ## 导出器（ini_writer，固定模板）
 
@@ -197,14 +196,15 @@ class SwitchProject:
    ```
 3. **切换块插入位置**：每个 `TextureOverride*` 节内，**第一个可切换 drawindexed 的位置**插入 `if $var == 0 / elif ... / endif` 块，把原 drawindexed 行（含注释）按矩阵勾选移入对应分支。固定段首 drawindexed 保持原位。
 4. **跨节分组**：同一组在 BodyA / BodyB / BodyC 各写一段独立 if/elif/endif，共享 `$var`。
-5. 写回前 `backup.py` 复制源 ini → `backups/<basename>_<timestamp>.ini`。
+5. 写回前创建回滚点：复制源 ini → `projects/ini-switch-maker/rollbacks/<stem>-<pathhash6>/<timestamp>.ini`。
 6. **保留原编码、原行尾**。
 
-## 备份与工程文件
+## 回滚点与工程文件
 
-- **备份**：工具自身目录 `backups/<basename>_<timestamp>.ini`，源 mod 目录不留任何文件。
-- **工程文件**：`projects/<basename>.switchproj.json`，含 `source_sha256` + `backup_path` + `groups`。
-- 打开 ini：UI 接受**拖入**或**按钮选择**。命中已存在的工程时优先以备份目录里的副本作为"原始视角"。
+- **回滚点**：覆盖源 ini 前创建 `before_save`；恢复历史版本前创建 `before_restore`，使恢复操作可撤销。
+- **路径隔离**：回滚目录为 `projects/ini-switch-maker/rollbacks/<ini-stem>-<pathhash6>/`，不同目录下同名 ini 不混用历史。
+- **工程文件**：`projects/ini-switch-maker/projects/<ini-stem>-<hash6>.iswm.json`，含 `source_ini_path` + `parts_fingerprint` + `game` + `groups` + `fixed_members`。
+- 打开 ini：UI 接受**拖入**或**按钮选择**，不创建备份或回滚点。
 
 ## 增量迁移（migrator）
 
@@ -307,8 +307,8 @@ def locale_dir():
 
 - **P0** 解析器 + 数据模型，CLI 自测能正确输出 sections + drawcalls + constants + key_bindings。**已完成**
 - **P1** i18n 骨架（`_`、`RetranslatableMixin`、空 .po）+ 最小 UI（FluentWindow + 编辑器/设置两个子页 + 三栏（PartsPool / GroupList / StageMatrix）+ 预览片段 + 主题切换）。**已完成**
-- **P2** 整文件回写 + 备份机制 + 已含切换块 ini 的处理。详见 `.pai/plan/P2.md` 和 `docs/WRITEBACK_POLICY.md`。**已完成**
-    - P2-A：工程目录 `projects/ini-switch-maker/`，备份到 `backups/<stem>/<timestamp>.ini`，备份模块内部按内容 sha256 去重。
+- **P2** 整文件回写 + 已含切换块 ini 的处理。详见 `.pai/plan/P2.md` 和 `docs/WRITEBACK_POLICY.md`。**已完成**
+    - P2-A：旧打开即备份机制已由 P4 回滚点机制取代；当前打开 ini 不创建备份或回滚点。
     - P2-B：未追踪 ini 若检测到 `$var` 切换逻辑，弹窗提示；已追踪且 `parts_fingerprint` 匹配的工程不弹切换逻辑/解析警告。
     - P2-C：`app/core/ini_writer.py`。保存前删除旧 `ISWM BEGIN/END` 托管区；新 `HEADER` 插到第一个 `; Constants -----` 上方，找不到则插文件头；`SECTION` 只包本工具管理的 drawindexed 区。
     - P2-D：原文件已有 `[Constants]/[Present]/[Key*]` 不搬运、不删除；只扫描已有变量用于冲突检查。切换变量若与原 `[Constants]` 重复，阻止保存并提示改变量名。
@@ -328,8 +328,12 @@ def locale_dir():
     - GroupMetaBar：右栏顶部独立元数据输入条，直接编辑组名/按键/变量名。
     - StageMatrix：按 section 分组显示；行头/列表头右键菜单；行列拖动重排；删除二次确认；标题行禁 hover；固定行列尺寸；内部网格线与表头颜色一致。
     - ProjectHistoryDialog：由原生 QDialog 改为 Fluent MessageBoxBase，解决暗色/亮色主题不一致。
-- **P4** 增量迁移（基于 parts_fingerprint/部位签名）：作者更新源 ini 后，按 `(section, label, raw_args)` 尽量迁移已有 Group；当前不兼容旧工程 schema。
-- **P5** 质量收尾：按键合法性/冲突提示、空档位提示、英文翻译补全、手动测试清单和打包路径检查。
+- **P4** 保存前回滚点 + 回滚历史。详见 `.pai/plan/P4.md` 和 `docs/WRITEBACK_POLICY.md`。**已完成**
+    - P4-A：删除旧 `backup.py` 和打开时备份调用；打开 ini 不创建备份或回滚点。
+    - P4-B：保存覆盖源 ini 前创建 `before_save` 回滚点，失败则中止保存。
+    - P4-C：回滚历史按 `<ini-stem>-<pathhash6>` 隔离；恢复前创建 `before_restore` 回滚点，恢复后重新加载 ini。
+- **P5** 增量迁移（基于 parts_fingerprint/部位签名）：作者更新源 ini 后，按 `(section, label, raw_args)` 尽量迁移已有 Group；当前不兼容旧工程 schema。
+- **P6** 质量收尾：按键合法性/冲突提示、空档位提示、英文翻译补全、手动测试清单和打包路径检查。
 
 ## 已知风险
 

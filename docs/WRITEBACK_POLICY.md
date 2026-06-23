@@ -7,7 +7,7 @@
 - 部位身份使用三元组：`(section, label, raw_args)`。
 - 工程是否匹配源 ini，只看 `parts_fingerprint`。
 - `parts_fingerprint` 基于每个 section 内的部位内容集合 `(label, raw_args)` 计算，和部位顺序、文件字节 sha256 无关。
-- `sha256` 只保留在备份模块内部，用于判断相同内容是否已有备份。
+- 文件字节 `sha256` 不参与工程匹配，只作为回滚点元信息保存，用于识别历史文件内容。
 
 ## 2. 常显成员
 
@@ -87,10 +87,20 @@
 - 已追踪工程打开时不弹“检测到切换逻辑”和解析警告。
 - 未追踪文件若解析到 `$var` 条件切换逻辑，仍提示用户这是已有切换逻辑。
 
-## 9. 相关文件
+## 9. 回滚点
+
+- 打开 ini 不创建备份或回滚点。
+- 保存覆盖源 ini 前，先创建 `before_save` 回滚点；创建失败则中止保存。
+- 恢复历史版本前，先创建 `before_restore` 回滚点，使恢复操作本身可撤销。
+- 回滚目录按源 ini 绝对路径隔离：`projects/ini-switch-maker/rollbacks/<ini-stem>-<pathhash6>/`。
+- 每个回滚点包含一份 `.ini` 和同名 `.json` 元信息，元信息记录源路径、创建时间、原因、sha256 和大小。
+- 初版保留最近 30 个回滚点；旧备份目录不迁移、不兼容。
+
+## 10. 相关文件
 
 - `app/core/ini_parser.py`：解析 section、drawindexed、变量、KeyBinding、切换逻辑警告、parts_fingerprint。
 - `app/core/ini_writer.py`：ISWM HEADER/SECTION 删除与重建、变量冲突检查、空 if 清理、完整文件回写。
 - `app/core/project.py`：工程文件保存/恢复、parts_fingerprint 匹配、fixed_members。
+- `app/core/rollback.py`：保存前/恢复前回滚点创建、列表枚举和原子恢复。
 - `app/core/game_template.py`：各游戏 `$active = 1` 目标节规则。
 - `app/ui/parts_pool.py`：常显右键菜单、managed/fixed 置灰与禁拖。
