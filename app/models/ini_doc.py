@@ -100,6 +100,9 @@ class IniDocument:
     sections: dict[str, list[DrawCall]] = field(default_factory=dict)
     """节名 → 该节内 drawindexed 列表（按出现顺序）。仅记录含至少一个 drawindexed 的节。"""
 
+    source_section_names: list[str] = field(default_factory=list)
+    """原 INI 中不属于 ISWM 托管区的全部节名，按出现顺序保存。"""
+
     has_active: bool = False
     """是否已存在 $active 变量（声明或赋值）。"""
 

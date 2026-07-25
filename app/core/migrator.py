@@ -11,7 +11,13 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from app.models import Group, GroupMember, IniDocument
+from app.models import (
+    DrawIndexedMember,
+    Group,
+    IniDocument,
+    SimpleSkipMember,
+    SwitchMember,
+)
 
 _LABEL_SIGNATURE_RE = re.compile(r"^\s*(?P<name>.+?)\s*\((?P<count>\d+)\)\s*$")
 
@@ -26,20 +32,20 @@ class LabelSignature:
 
 @dataclass(frozen=True)
 class MigrationCandidate:
-    member: GroupMember
+    member: DrawIndexedMember
     vertex_count: int
 
 
 @dataclass(frozen=True)
 class MigrationChange:
-    old_member: GroupMember
+    old_member: DrawIndexedMember
     old_vertex_count: int
     candidates: tuple[MigrationCandidate, ...]
 
 
 @dataclass
 class MigrationPreparation:
-    resolved: dict[MemberKey, GroupMember]
+    resolved: dict[MemberKey, DrawIndexedMember]
     changes: list[MigrationChange]
     unavailable: set[MemberKey]
 
@@ -47,12 +53,12 @@ class MigrationPreparation:
 @dataclass(frozen=True)
 class MigrationResult:
     groups: list[Group]
-    fixed_members: list[GroupMember]
+    fixed_members: list[SwitchMember]
     kept_count: int
     removed_count: int
 
 
-def member_key(member: GroupMember) -> MemberKey:
+def member_key(member: DrawIndexedMember) -> MemberKey:
     return member.section, member.label, member.raw_args
 
 
@@ -71,10 +77,10 @@ def _normalized_name(signature: LabelSignature) -> str:
     return signature.name.casefold()
 
 
-def _document_members(doc: IniDocument) -> dict[str, list[GroupMember]]:
+def _document_members(doc: IniDocument) -> dict[str, list[DrawIndexedMember]]:
     return {
         section: [
-            GroupMember(section=call.section, label=call.label, raw_args=call.raw_args)
+            DrawIndexedMember(section=call.section, label=call.label, raw_args=call.raw_args)
             for call in calls
         ]
         for section, calls in doc.sections.items()
@@ -82,26 +88,28 @@ def _document_members(doc: IniDocument) -> dict[str, list[GroupMember]]:
 
 
 def _referenced_members(
-    groups: list[Group], fixed_members: list[GroupMember]
-) -> dict[MemberKey, GroupMember]:
-    referenced: dict[MemberKey, GroupMember] = {}
+    groups: list[Group], fixed_members: list[SwitchMember]
+) -> dict[MemberKey, DrawIndexedMember]:
+    referenced: dict[MemberKey, DrawIndexedMember] = {}
     for group in groups:
         for member in group.members:
-            referenced.setdefault(member_key(member), member)
+            if isinstance(member, DrawIndexedMember):
+                referenced.setdefault(member_key(member), member)
     for member in fixed_members:
-        referenced.setdefault(member_key(member), member)
+        if isinstance(member, DrawIndexedMember):
+            referenced.setdefault(member_key(member), member)
     return referenced
 
 
 def prepare_migration(
     doc: IniDocument,
     groups: list[Group],
-    fixed_members: list[GroupMember],
+    fixed_members: list[SwitchMember],
 ) -> MigrationPreparation:
     """分析迁移：同 section、同名同顶点数自动命中，顶点数变化交给 UI。"""
     section_members = _document_members(doc)
     referenced = _referenced_members(groups, fixed_members)
-    resolved: dict[MemberKey, GroupMember] = {}
+    resolved: dict[MemberKey, DrawIndexedMember] = {}
     changes: list[MigrationChange] = []
     unavailable: set[MemberKey] = set()
 
@@ -188,8 +196,8 @@ def prepare_migration(
 
 def apply_migration(
     groups: list[Group],
-    fixed_members: list[GroupMember],
-    resolved: dict[MemberKey, GroupMember],
+    fixed_members: list[SwitchMember],
+    resolved: dict[MemberKey, DrawIndexedMember],
 ) -> MigrationResult:
     """应用迁移映射；未映射成员会被移除，并重排每个档位的成员索引。"""
     migrated_groups: list[Group] = []
@@ -197,9 +205,14 @@ def apply_migration(
     removed_count = 0
 
     for group in groups:
-        migrated_members: list[GroupMember] = []
+        migrated_members: list[SwitchMember] = []
         old_to_new: dict[int, int] = {}
         for old_index, old_member in enumerate(group.members):
+            if isinstance(old_member, SimpleSkipMember):
+                old_to_new[old_index] = len(migrated_members)
+                migrated_members.append(old_member)
+                kept_count += 1
+                continue
             migrated = resolved.get(member_key(old_member))
             if migrated is None:
                 removed_count += 1
@@ -222,8 +235,12 @@ def apply_migration(
             )
         )
 
-    migrated_fixed: list[GroupMember] = []
+    migrated_fixed: list[SwitchMember] = []
     for old_member in fixed_members:
+        if isinstance(old_member, SimpleSkipMember):
+            migrated_fixed.append(old_member)
+            kept_count += 1
+            continue
         migrated = resolved.get(member_key(old_member))
         if migrated is None:
             removed_count += 1

@@ -9,7 +9,13 @@ from app.core.migrator import (
     parse_label_signature,
     prepare_migration,
 )
-from app.models import DrawCall, Group, GroupMember, IniDocument
+from app.models import (
+    DrawCall,
+    DrawIndexedMember,
+    Group,
+    IniDocument,
+    SimpleSkipMember,
+)
 
 
 def make_doc(calls: list[DrawCall]) -> IniDocument:
@@ -25,8 +31,8 @@ def make_doc(calls: list[DrawCall]) -> IniDocument:
     )
 
 
-def member(section: str, label: str, raw_args: str) -> GroupMember:
-    return GroupMember(section=section, label=label, raw_args=raw_args)
+def member(section: str, label: str, raw_args: str) -> DrawIndexedMember:
+    return DrawIndexedMember(section=section, label=label, raw_args=raw_args)
 
 
 class MigratorTests(unittest.TestCase):
@@ -130,6 +136,34 @@ class MigratorTests(unittest.TestCase):
         )
         self.assertEqual(prep.resolved, {member_key(old_exact): new})
         self.assertIn(member_key(old_changed), prep.unavailable)
+
+    def test_simple_skip_member_survives_drawcall_migration(self) -> None:
+        old = member("Body", "护肩 (351)", "old, 0, 0")
+        skip = SimpleSkipMember(
+            section="TextureOverrideSimpleSkipIB", hash="12345678"
+        )
+        group = Group("组", "VK_UP", "$v", [old, skip], [[0, 1]])
+
+        prep = prepare_migration(make_doc([]), [group], [])
+        result = apply_migration([group], [], prep.resolved)
+
+        self.assertEqual(result.groups[0].members, [skip])
+        self.assertEqual(result.groups[0].stages, [[0]])
+        self.assertEqual(result.kept_count, 1)
+        self.assertEqual(result.removed_count, 1)
+
+    def test_fixed_simple_skip_survives_drawcall_migration(self) -> None:
+        skip = SimpleSkipMember(
+            section="TextureOverrideAlwaysSkipIB", hash="12345678"
+        )
+
+        prep = prepare_migration(make_doc([]), [], [skip])
+        result = apply_migration([], [skip], prep.resolved)
+
+        self.assertEqual(prep.resolved, {})
+        self.assertEqual(result.fixed_members, [skip])
+        self.assertEqual(result.kept_count, 1)
+        self.assertEqual(result.removed_count, 0)
 
     def test_section_change_is_not_a_candidate(self) -> None:
         old = member("OldBody", "护肩 (351)", "1, 0, 0")

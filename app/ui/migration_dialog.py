@@ -14,7 +14,7 @@ from qfluentwidgets import (
 from app.core.migrator import MemberKey, MigrationChange, member_key
 from app.i18n.core import _
 from app.i18n.retranslatable import RetranslatableMixin
-from app.models import GroupMember
+from app.models import DrawIndexedMember
 
 
 class MigrationMappingDialog(MessageBoxBase, RetranslatableMixin):
@@ -30,8 +30,8 @@ class MigrationMappingDialog(MessageBoxBase, RetranslatableMixin):
         self._changes = changes
         self._unavailable_count = unavailable_count
         self._combos: list[ComboBox] = []
-        self._options: list[list[GroupMember | None]] = []
-        self._choices: dict[MemberKey, GroupMember | None] = {}
+        self._options: list[list[DrawIndexedMember | None]] = []
+        self._choices: dict[MemberKey, DrawIndexedMember | None] = {}
         self._build_view()
         self.widget.setMinimumWidth(760)
         self._bind_i18n()
@@ -67,7 +67,7 @@ class MigrationMappingDialog(MessageBoxBase, RetranslatableMixin):
             row.addWidget(old, 1)
 
             combo = ComboBox()
-            options: list[GroupMember | None] = [None]
+            options: list[DrawIndexedMember | None] = [None]
             combo.addItem("")
             for candidate in change.candidates:
                 combo.addItem(
@@ -119,11 +119,11 @@ class MigrationMappingDialog(MessageBoxBase, RetranslatableMixin):
         self.yesButton.setText(_("应用迁移"))
         self.cancelButton.setText(_("取消"))
 
-    def choices(self) -> dict[MemberKey, GroupMember | None]:
+    def choices(self) -> dict[MemberKey, DrawIndexedMember | None]:
         return dict(self._choices)
 
     def _try_accept(self) -> None:
-        choices: dict[MemberKey, GroupMember | None] = {}
+        choices: dict[MemberKey, DrawIndexedMember | None] = {}
         selected_targets: dict[MemberKey, MemberKey] = {}
         for change, combo, options in zip(self._changes, self._combos, self._options):
             target = options[combo.currentIndex()]

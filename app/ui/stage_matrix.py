@@ -32,9 +32,15 @@ from qfluentwidgets import (
 
 from app.i18n.core import _
 from app.i18n.retranslatable import RetranslatableMixin
-from app.models import DrawCall, GroupMember
-from app.ui.parts_pool import DRAWCALL_MIME
+from app.models import DrawCall, DrawIndexedMember, SimpleSkipMember
+from app.ui.parts_pool import DRAWCALL_MIME, SIMPLE_SKIP_MIME
 from app.ui.state import AppState
+
+
+def _member_bucket(member) -> tuple[str, str]:
+    if isinstance(member, SimpleSkipMember):
+        return ("simple_skip", "")
+    return ("section", member.section)
 
 
 def _section_short(name: str) -> str:
@@ -99,6 +105,8 @@ def _sort_members(group, doc) -> None:
 
     def key(m):
         sec_idx = section_order.get(m.section, 9999)
+        if isinstance(m, SimpleSkipMember):
+            return (sec_idx, 9999)
         ds_idx = in_section_order.get((m.section, m.raw_args), 9999)
         return (sec_idx, ds_idx)
 
@@ -176,7 +184,7 @@ class StageMatrix(QWidget, RetranslatableMixin):
         # 禁止用户拖动行/列改尺寸
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         vh.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
-        # 允许拖表头重排：列任意；行只允许同 section 内（在信号里检测）
+        # 允许拖表头重排：列任意；行只允许同一显示分组内
         hh = self.table.horizontalHeader()
         hh.setContextMenuPolicy(Qt.CustomContextMenu)
         hh.customContextMenuRequested.connect(self._on_column_header_context_menu)
@@ -199,18 +207,64 @@ class StageMatrix(QWidget, RetranslatableMixin):
         self._refresh()
 
     # ---- 拖入 ----
-    def dragEnterEvent(self, ev: QDragEnterEvent) -> None:  # noqa: N802
-        if ev.mimeData().hasFormat(DRAWCALL_MIME) and self._state.current_group() is not None:
+    def dragEnterEvent(self, ev: QDragEnterEvent) -> None:
+        has_member = (
+            ev.mimeData().hasFormat(DRAWCALL_MIME)
+            or ev.mimeData().hasFormat(SIMPLE_SKIP_MIME)
+        )
+        if has_member and self._state.current_group() is not None:
             ev.acceptProposedAction()
 
-    def dragMoveEvent(self, ev) -> None:  # noqa: N802
-        if ev.mimeData().hasFormat(DRAWCALL_MIME):
+    def dragMoveEvent(self, ev) -> None:
+        if (
+            ev.mimeData().hasFormat(DRAWCALL_MIME)
+            or ev.mimeData().hasFormat(SIMPLE_SKIP_MIME)
+        ):
             ev.acceptProposedAction()
 
-    def dropEvent(self, ev: QDropEvent) -> None:  # noqa: N802
+    def dropEvent(self, ev: QDropEvent) -> None:
         group = self._state.current_group()
         doc = self._state.document()
         if group is None or doc is None:
+            ev.ignore()
+            return
+
+        if ev.mimeData().hasFormat(SIMPLE_SKIP_MIME):
+            raw = ev.mimeData().data(SIMPLE_SKIP_MIME).data().decode(
+                "utf-8", errors="ignore"
+            )
+            parts = raw.split("\t", 1)
+            if len(parts) != 2:
+                ev.ignore()
+                return
+            section, hash_value = parts
+            member = next(
+                (
+                    item
+                    for item in self._state.simple_skips()
+                    if item.section == section and item.hash == hash_value
+                ),
+                None,
+            )
+            if member is None or self._state.is_fixed_member(member):
+                ev.ignore()
+                return
+            if any(
+                isinstance(existing, SimpleSkipMember)
+                and existing.section.casefold() == section.casefold()
+                for existing in group.members
+            ):
+                ev.acceptProposedAction()
+                return
+            group.members.append(member)
+            if not group.stages:
+                group.stages.append([])
+            _sort_members(group, doc)
+            self._state.notify_group_mutated()
+            ev.acceptProposedAction()
+            return
+
+        if not ev.mimeData().hasFormat(DRAWCALL_MIME):
             ev.ignore()
             return
         raw = ev.mimeData().data(DRAWCALL_MIME).data().decode("utf-8", errors="ignore")
@@ -232,11 +286,16 @@ class StageMatrix(QWidget, RetranslatableMixin):
 
         # 去重：组内已经有这条
         for m in group.members:
-            if m.section == sec and m.raw_args == raw_args and m.label == label:
+            if (
+                isinstance(m, DrawIndexedMember)
+                and m.section == sec
+                and m.raw_args == raw_args
+                and m.label == label
+            ):
                 ev.acceptProposedAction()
                 return
 
-        group.members.append(GroupMember(
+        group.members.append(DrawIndexedMember(
             section=sec, label=label or dc.label or "", raw_args=raw_args,
         ))
         if not group.stages:
@@ -317,18 +376,24 @@ class StageMatrix(QWidget, RetranslatableMixin):
         menu.addAction(act_del)
         menu.exec(vh.mapToGlobal(pos), ani=True)
 
+    def _move_target(self, g, m_idx: int, delta: int) -> int | None:
+        bucket = _member_bucket(g.members[m_idx])
+        step = -1 if delta < 0 else 1
+        for target in range(m_idx + step, len(g.members) if step > 0 else -1, step):
+            if _member_bucket(g.members[target]) == bucket:
+                return target
+        return None
+
     def _can_move(self, g, m_idx: int, delta: int) -> bool:
-        target = m_idx + delta
-        if not (0 <= target < len(g.members)):
-            return False
-        # 只允许在同 section 内移动（否则破坏分组）
-        return g.members[m_idx].section == g.members[target].section
+        return self._move_target(g, m_idx, delta) is not None
 
     def _move_member(self, m_idx: int, delta: int) -> None:
         g = self._state.current_group()
-        if g is None or not self._can_move(g, m_idx, delta):
+        if g is None:
             return
-        target = m_idx + delta
+        target = self._move_target(g, m_idx, delta)
+        if target is None:
+            return
         g.members[m_idx], g.members[target] = g.members[target], g.members[m_idx]
 
         def remap(i: int) -> int:
@@ -346,10 +411,15 @@ class StageMatrix(QWidget, RetranslatableMixin):
         if g is None or not (0 <= m_idx < len(g.members)):
             return
         m = g.members[m_idx]
+        label = (
+            _("{name} · {hash}").format(name=m.name, hash=m.hash)
+            if isinstance(m, SimpleSkipMember)
+            else (m.label or _("<未命名>"))
+        )
         mb = MessageBox(
             _("确认删除部位"),
-            _("将从切换组移除：{label}\n（不影响 ini 中的 drawindexed 本身）").format(
-                label=m.label or "<未命名>",
+            _("将从切换组移除：{label}\n（不影响左栏来源或原 ini 内容）").format(
+                label=label,
             ),
             self.window(),
         )
@@ -434,10 +504,10 @@ class StageMatrix(QWidget, RetranslatableMixin):
         self._state.notify_group_mutated()
 
     def _on_row_moved(self, _logical: int, old_visual: int, new_visual: int) -> None:
-        """行拖动：只允许同 section 内移动。
+        """行拖动：只允许同一显示分组内移动。
 
+        普通成员按 Section 分组，所有简单跳过成员共用一个分组。
         oldVisual/newVisual 是表格内的视觉行号，需要先映射到 member 索引。
-        跨 section 时不动数据，调 _refresh 让视觉复位。
         """
         g = self._state.current_group()
         if g is None or old_visual == new_visual:
@@ -451,7 +521,7 @@ class StageMatrix(QWidget, RetranslatableMixin):
         if m_old < 0 or m_new < 0:
             self._state.notify_group_mutated()
             return
-        if g.members[m_old].section != g.members[m_new].section:
+        if _member_bucket(g.members[m_old]) != _member_bucket(g.members[m_new]):
             self._state.notify_group_mutated()
             return
         member = g.members.pop(m_old)
@@ -509,12 +579,12 @@ class StageMatrix(QWidget, RetranslatableMixin):
         self.hint.setVisible(False)
         self.table.setVisible(True)
 
-        # 按 section 把全局成员索引分桶（保持原成员添加顺序）
-        buckets: dict[str, list[int]] = {}
+        # 普通成员按 Section 分桶；所有简单跳过成员聚合到同一个桶。
+        buckets: dict[tuple[str, str], list[int]] = {}
         for i, m in enumerate(g.members):
-            buckets.setdefault(m.section, []).append(i)
+            buckets.setdefault(_member_bucket(m), []).append(i)
 
-        # 计算表格行数 = 每个 section 一个标题行 + 该 section 成员行
+        # 计算表格行数 = 每个显示分组一个标题行 + 该组成员行
         total_rows = sum(1 + len(v) for v in buckets.values())
         col_count = max(1, len(g.stages))
 
@@ -558,8 +628,12 @@ class StageMatrix(QWidget, RetranslatableMixin):
         vh_labels: list[str] = []
 
         row = 0
-        for sec, member_idxs in buckets.items():
-            short = _section_short(sec)
+        for (bucket_kind, section), member_idxs in buckets.items():
+            short = (
+                _("简单跳过 IB")
+                if bucket_kind == "simple_skip"
+                else _section_short(section)
+            )
             # ---- 分组标题行：section 名只放进行头，表格本体塞 disabled 空 item ----
             self._row_to_member.append(-1)
             vh_labels.append(short)
@@ -576,7 +650,12 @@ class StageMatrix(QWidget, RetranslatableMixin):
             for mi in member_idxs:
                 m = g.members[mi]
                 self._row_to_member.append(mi)
-                vh_labels.append(m.label)
+                if isinstance(m, SimpleSkipMember):
+                    vh_labels.append(
+                        _("{name} · {hash}").format(name=m.name, hash=m.hash)
+                    )
+                else:
+                    vh_labels.append(m.label)
                 for c in range(len(g.stages)):
                     cb = CheckBox()
                     cb.setChecked(mi in g.stages[c])

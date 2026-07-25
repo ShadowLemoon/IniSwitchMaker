@@ -19,8 +19,14 @@ from __future__ import annotations
 import re
 
 from app.core.game_template import GameKind, active_target_section, detect_game
-from app.models import Group, IniDocument
-
+from app.models import (
+    SIMPLE_SKIP_SECTION_PREFIX,
+    DrawIndexedMember,
+    Group,
+    IniDocument,
+    SimpleSkipMember,
+    SwitchMember,
+)
 
 CONSTANTS_HEADER_COMMENT = "; Constants ---------------------------"
 OVERRIDES_HEADER_COMMENT = "; Overrides ---------------------------"
@@ -245,7 +251,7 @@ def _build_textureoverride_section(
     """重建一个被接管的 [TextureOverride*] 节。
 
     section_calls 来自 parser 的 doc.sections[section_name]，含每条 drawcall 的 raw_args。
-    managed 的 key 是 (label, raw_args)，由调用方根据 GroupMember 构建。
+    managed 的 key 是 (label, raw_args)，由调用方根据 DrawIndexedMember 构建。
     raw_lines/start/end 只用于：
         - 节标题行（raw_lines[start]）
         - 保留原节内非 drawindexed 逻辑
@@ -334,6 +340,8 @@ def _build_textureoverride_section(
                 if c is None:
                     continue
                 m = group.members[member_idx]
+                if not isinstance(m, DrawIndexedMember):
+                    continue
                 out.append(f"    ; {m.label}")
                 out.append(f"    drawindexed = {c.raw_args}")
         out.append("endif")
@@ -465,10 +473,124 @@ def _extract_key_block(raw_lines: list[str], start: int, end: int) -> list[str]:
     return block
 
 
+def _validate_simple_skips(
+    ranges: list[tuple[str, int, int]],
+    header_block: list[str],
+    groups: list[Group],
+    simple_skips: list[SimpleSkipMember],
+    fixed_members: list[SwitchMember],
+) -> None:
+    existing_names = {name.casefold() for name, _s, _e in ranges if name}
+    generated_header_names = {
+        name.casefold()
+        for name, _s, _e in _find_section_ranges(header_block)
+        if name
+    }
+    seen: set[str] = set()
+    definitions: dict[str, SimpleSkipMember] = {}
+    for member in simple_skips:
+        section = member.section.strip()
+        hash_value = member.hash.strip()
+        if not section or any(ch in section for ch in "[]\t\r\n"):
+            raise ValueError("简单跳过 IB 的 Section 名无效。")
+        if not section.startswith(SIMPLE_SKIP_SECTION_PREFIX):
+            raise ValueError("简单跳过 IB 的 Section 名前缀必须是 TextureOverride。")
+        if section == SIMPLE_SKIP_SECTION_PREFIX:
+            raise ValueError("简单跳过 IB 的 Section 名必须包含 TextureOverride 后缀。")
+        if not hash_value or any(ch in hash_value for ch in "\r\n"):
+            raise ValueError(f"简单跳过 IB [{section}] 的 hash 无效。")
+        folded = section.casefold()
+        if folded in seen:
+            raise ValueError(f"简单跳过 IB 的 Section 名重复：{section}。")
+        if folded in existing_names:
+            raise ValueError(f"简单跳过 IB 的 Section 名与原 ini 已有 Section 重复：{section}。")
+        if folded in generated_header_names:
+            raise ValueError(f"简单跳过 IB 的 Section 名与工具生成的 Section 重复：{section}。")
+        seen.add(folded)
+        definitions[folded] = member
+
+    fixed_sections: set[str] = set()
+    for member in fixed_members:
+        if not isinstance(member, SimpleSkipMember):
+            continue
+        folded = member.section.casefold()
+        definition = definitions.get(folded)
+        if definition is None or definition.hash != member.hash:
+            raise ValueError(f"常显列表引用了不存在的简单跳过项：{member.section}。")
+        if folded in fixed_sections:
+            raise ValueError(f"简单跳过项不能重复加入常显：{member.section}。")
+        fixed_sections.add(folded)
+
+    assigned_groups: dict[str, Group] = {}
+    for group in groups:
+        for member in group.members:
+            if not isinstance(member, SimpleSkipMember):
+                continue
+            folded = member.section.casefold()
+            definition = definitions.get(folded)
+            if definition is None or definition.hash != member.hash:
+                raise ValueError(f"切换组引用了不存在的简单跳过项：{member.section}。")
+            if folded in fixed_sections:
+                raise ValueError(
+                    f"简单跳过项不能同时加入常显和切换组：{member.section}。"
+                )
+            previous = assigned_groups.get(folded)
+            if previous is not None and previous is not group:
+                raise ValueError(f"简单跳过项不能同时加入多个切换组：{member.section}。")
+            assigned_groups[folded] = group
+
+
+def _build_simple_skip_blocks(
+    groups: list[Group],
+    fixed_members: list[SwitchMember],
+) -> list[list[str]]:
+    blocks: list[list[str]] = []
+    for member in fixed_members:
+        if not isinstance(member, SimpleSkipMember):
+            continue
+        blocks.append([
+            f"; ISWM BEGIN SIMPLE SKIP {member.section}",
+            f"[{member.section}]",
+            f"hash = {member.hash}",
+            "handling = skip",
+            f"; ISWM END SIMPLE SKIP {member.section}",
+        ])
+    for group in groups:
+        if not group.var or not group.var.startswith("$") or not group.stages:
+            continue
+        for member_index, member in enumerate(group.members):
+            if not isinstance(member, SimpleSkipMember):
+                continue
+            selected_stages = [
+                stage_index
+                for stage_index, stage in enumerate(group.stages)
+                if member_index in stage
+            ]
+            if not selected_stages:
+                continue
+            block = [
+                f"; ISWM BEGIN SIMPLE SKIP {member.section}",
+                f"[{member.section}]",
+                f"hash = {member.hash}",
+            ]
+            for branch_index, stage_index in enumerate(selected_stages):
+                keyword = "if" if branch_index == 0 else "elif"
+                block.append(f"{keyword} {group.var} == {stage_index}")
+                block.append("    handling = skip")
+            block.extend([
+                "endif",
+                f"; ISWM END SIMPLE SKIP {member.section}",
+            ])
+            blocks.append(block)
+    return blocks
+
+
 def render_full_ini(
     doc: IniDocument,
     groups: list[Group],
     game: GameKind = GameKind.AUTO,
+    simple_skips: list[SimpleSkipMember] | None = None,
+    fixed_members: list[SwitchMember] | None = None,
 ) -> str:
     """根据 IniDocument、Group 列表、游戏类型生成完整 ini 文本。
 
@@ -476,6 +598,17 @@ def render_full_ini(
     """
     raw_lines = _strip_iswm_ranges(list(doc.raw_lines))
     ranges = _find_section_ranges(raw_lines)
+    fixed_members = fixed_members or []
+    if simple_skips is None:
+        by_section: dict[str, SimpleSkipMember] = {}
+        for member in fixed_members:
+            if isinstance(member, SimpleSkipMember):
+                by_section.setdefault(member.section.casefold(), member)
+        for group in groups:
+            for member in group.members:
+                if isinstance(member, SimpleSkipMember):
+                    by_section.setdefault(member.section.casefold(), member)
+        simple_skips = list(by_section.values())
 
     # 1. 构建 (section_name) -> {(label, raw_args): (group, member_idx)}
     managed_by_section: dict[str, dict[tuple[str, str], tuple[Group, int]]] = {}
@@ -485,6 +618,8 @@ def render_full_ini(
         if not group.members or not group.stages:
             continue
         for member_idx, m in enumerate(group.members):
+            if not isinstance(m, DrawIndexedMember):
+                continue
             managed_by_section.setdefault(m.section, {})[(m.label, m.raw_args)] = (
                 group, member_idx,
             )
@@ -510,6 +645,13 @@ def render_full_ini(
         groups,
         existing_vars=existing_vars,
         has_active_logic=has_active_logic,
+    )
+    _validate_simple_skips(
+        ranges,
+        header_block,
+        groups,
+        simple_skips,
+        fixed_members,
     )
     header_inserted = False
 
@@ -571,6 +713,9 @@ def render_full_ini(
 
     if not header_inserted:
         append_header()
+
+    for block in _build_simple_skip_blocks(groups, fixed_members):
+        _append_with_single_blank(new_lines, block)
 
     # 5. 收尾：去掉文件末尾多余的空行（最多保留 1 个）
     while len(new_lines) > 1 and new_lines[-1].strip() == "" and new_lines[-2].strip() == "":

@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from app.models import Group
+from app.models import DrawIndexedMember, Group, SimpleSkipMember
 
 
 def render_group_snippet(group: Group) -> str:
@@ -36,15 +36,37 @@ def render_group_snippet(group: Group) -> str:
         sections.setdefault(m.section, []).append(i)
 
     for sec, member_indices in sections.items():
+        first_member = group.members[member_indices[0]]
+        if isinstance(first_member, SimpleSkipMember):
+            out.append(f"[{first_member.section}]")
+            out.append(f"hash = {first_member.hash}")
+            selected_stages = [
+                stage_idx
+                for stage_idx, stage in enumerate(group.stages)
+                if any(mi in stage for mi in member_indices)
+            ]
+            for branch_idx, stage_idx in enumerate(selected_stages):
+                keyword = "if" if branch_idx == 0 else "elif"
+                out.append(f"{keyword} {group.var} == {stage_idx}")
+                out.append("    handling = skip")
+            if selected_stages:
+                out.append("endif")
+            else:
+                out.append("; 尚未在任何档位勾选 handling = skip")
+            out.append("")
+            continue
+
         out.append(f"; --- 在 [{sec}] 内的对应位置插入 ---")
         for stage_idx, stage in enumerate(group.stages):
             keyword = "if" if stage_idx == 0 else "elif"
             out.append(f"{keyword} {group.var} == {stage_idx}")
             for mi in stage:
                 if mi in member_indices:
-                    m = group.members[mi]
-                    out.append(f"    ; {m.label}")
-                    out.append(f"    drawindexed = {m.raw_args}")
+                    member = group.members[mi]
+                    if not isinstance(member, DrawIndexedMember):
+                        continue
+                    out.append(f"    ; {member.label}")
+                    out.append(f"    drawindexed = {member.raw_args}")
         out.append("endif")
         out.append("")
 

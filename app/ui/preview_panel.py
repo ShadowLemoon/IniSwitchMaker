@@ -90,5 +90,11 @@ class PreviewPanel(QWidget, RetranslatableMixin):
             self.edit.setPlainText(_("; 尚未加载 ini"))
             return
         self.edit.setPlainText(
-            render_full_ini(doc, self._state.groups(), self._state.game())
+            render_full_ini(
+                doc,
+                self._state.groups(),
+                self._state.game(),
+                simple_skips=self._state.simple_skips(),
+                fixed_members=self._state.fixed_members(),
+            )
         )

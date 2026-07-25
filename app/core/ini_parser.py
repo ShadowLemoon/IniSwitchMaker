@@ -96,6 +96,8 @@ def parse_ini(path: str | Path) -> IniDocument:
     pending_label: str | None = None
     # 仅在 [Key*] 块内部聚合一个 KeyBinding
     current_kb: KeyBinding | None = None
+    in_iswm_range = False
+    skip_iswm_range = False
 
     def _flush_kb() -> None:
         nonlocal current_kb
@@ -105,6 +107,23 @@ def parse_ini(path: str | Path) -> IniDocument:
 
     for lineno, raw in enumerate(lines, start=1):
         line = raw.strip()
+
+        if line.startswith("; ISWM BEGIN"):
+            in_iswm_range = True
+            skip_iswm_range = "SIMPLE SKIP" in line
+            if skip_iswm_range:
+                _flush_kb()
+                current_section = None
+                current_kind = "other"
+            pending_label = None
+            continue
+        if line.startswith("; ISWM END"):
+            in_iswm_range = False
+            skip_iswm_range = False
+            pending_label = None
+            continue
+        if skip_iswm_range:
+            continue
 
         if not line:
             pending_label = None
@@ -116,6 +135,8 @@ def parse_ini(path: str | Path) -> IniDocument:
             _flush_kb()
             current_section = m.group(1).strip()
             current_kind = _classify_section(current_section)
+            if not in_iswm_range:
+                doc.source_section_names.append(current_section)
             index_in_section = 0
             pending_label = None
 

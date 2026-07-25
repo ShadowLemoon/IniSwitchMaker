@@ -93,6 +93,7 @@ class EditorPage(QWidget, RetranslatableMixin):
                 doc.path, doc.parts_fingerprint, self._state.groups(),
                 game=self._state.game().value,
                 fixed_members=self._state.fixed_members(),
+                simple_skips=self._state.simple_skips(),
             )
         except OSError:
             pass
@@ -286,7 +287,13 @@ class EditorPage(QWidget, RetranslatableMixin):
         if doc is None:
             return
         try:
-            text = render_full_ini(doc, self._state.groups(), self._state.game())
+            text = render_full_ini(
+                doc,
+                self._state.groups(),
+                self._state.game(),
+                simple_skips=self._state.simple_skips(),
+                fixed_members=self._state.fixed_members(),
+            )
         except Exception as e:  # noqa: BLE001
             InfoBar.error(
                 title=_("生成失败"),
@@ -375,17 +382,25 @@ class EditorPage(QWidget, RetranslatableMixin):
         proj = load_project(doc.path)
         project_matches = (
             proj is not None
-            and bool(proj[3])
-            and proj[3] == doc.parts_fingerprint
+            and bool(proj[4])
+            and proj[4] == doc.parts_fingerprint
         )
         restored_groups = None
         restored_fixed_members = None
+        restored_simple_skips = None
         restored_game = None
         migration_summary = None
 
         if proj is not None:
-            saved_groups, saved_fixed_members, saved_game, _saved_fp = proj
+            (
+                saved_groups,
+                saved_fixed_members,
+                saved_simple_skips,
+                saved_game,
+                _saved_fp,
+            ) = proj
             restored_game = saved_game
+            restored_simple_skips = saved_simple_skips
             if project_matches:
                 restored_groups = saved_groups
                 restored_fixed_members = saved_fixed_members
@@ -445,7 +460,12 @@ class EditorPage(QWidget, RetranslatableMixin):
             self._sync_game_combo(GameKind.AUTO)
         self.lbl_path.setText(str(doc.path))
 
-        if restored_groups is not None and restored_fixed_members is not None:
+        if (
+            restored_groups is not None
+            and restored_fixed_members is not None
+            and restored_simple_skips is not None
+        ):
+            self._state.set_simple_skips(restored_simple_skips)
             self._state.set_groups(restored_groups)
             self._state.set_fixed_members(restored_fixed_members)
             try:

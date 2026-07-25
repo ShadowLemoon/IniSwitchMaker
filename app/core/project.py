@@ -18,9 +18,9 @@ import json
 import os
 from pathlib import Path
 
-from app.models import Group, GroupMember
+from app.models import DrawIndexedMember, Group, SimpleSkipMember, SwitchMember
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 
 
 _PROJECT_ROOT_DEFAULT = Path("projects/ini-switch-maker").resolve()
@@ -51,26 +51,53 @@ def project_path_for(ini_path: Path) -> Path:
     return _projects_dir() / f"{stem}-{_path_hash6(ini_path)}.iswm.json"
 
 
+def _member_to_dict(member: SwitchMember) -> dict:
+    if isinstance(member, DrawIndexedMember):
+        return {
+            "kind": "drawindexed",
+            "section": member.section,
+            "label": member.label,
+            "raw_args": member.raw_args,
+        }
+    return {
+        "kind": "simple_skip",
+        "section": member.section,
+        "hash": member.hash,
+    }
+
+
 def _group_to_dict(g: Group) -> dict:
     return {
         "name": g.name,
         "var": g.var,
         "key": g.key,
         "stages": list(g.stages),
-        "members": [dataclasses.asdict(m) for m in g.members],
+        "members": [_member_to_dict(m) for m in g.members],
     }
 
 
-def _dict_to_member(m: dict) -> GroupMember | None:
-    if not isinstance(m, dict):
+def _dict_to_member(data: dict) -> SwitchMember | None:
+    if not isinstance(data, dict):
         return None
-    section = m.get("section", "")
-    raw_args = m.get("raw_args", "")
+    section = str(data.get("section", "")).strip()
+    kind = data.get("kind")
+    hash_value = str(data.get("hash", "")).strip()
+
+    # 兼容本功能落地期间产生的无 kind + hash 格式。
+    if kind == "simple_skip" or (kind is None and hash_value):
+        if not section or not hash_value:
+            return None
+        return SimpleSkipMember(section=section, hash=hash_value)
+
+    # 兼容旧工程中没有 kind 的普通成员。
+    if kind not in (None, "drawindexed"):
+        return None
+    raw_args = str(data.get("raw_args", "")).strip()
     if not section or not raw_args:
         return None
-    return GroupMember(
+    return DrawIndexedMember(
         section=section,
-        label=m.get("label", ""),
+        label=str(data.get("label", "")),
         raw_args=raw_args,
     )
 
@@ -94,7 +121,8 @@ def save_project(
     parts_fingerprint: str,
     groups: list[Group],
     game: str = "auto",
-    fixed_members: list[GroupMember] | None = None,
+    fixed_members: list[SwitchMember] | None = None,
+    simple_skips: list[SimpleSkipMember] | None = None,
 ) -> Path:
     """atomic 写工程文件。"""
     target = project_path_for(ini_path)
@@ -104,7 +132,8 @@ def save_project(
         "parts_fingerprint": parts_fingerprint,
         "saved_at": _dt.datetime.now().astimezone().isoformat(timespec="seconds"),
         "game": game,
-        "fixed_members": [dataclasses.asdict(m) for m in (fixed_members or [])],
+        "fixed_members": [_member_to_dict(m) for m in (fixed_members or [])],
+        "simple_skips": [_member_to_dict(m) for m in (simple_skips or [])],
         "groups": [_group_to_dict(g) for g in groups],
     }
     tmp = target.with_suffix(target.suffix + ".tmp")
@@ -113,11 +142,21 @@ def save_project(
     return target
 
 
-def load_project(ini_path: Path) -> tuple[list[Group], list[GroupMember], str, str] | None:
-    """加载工程文件。返回 (groups, fixed_members, game, parts_fingerprint) 或 None（无文件）。
+def _dict_to_simple_skip(data: dict) -> SimpleSkipMember | None:
+    member = _dict_to_member(data)
+    return member if isinstance(member, SimpleSkipMember) else None
 
-    JSON 损坏：把原文件改名 .broken-<timestamp>，返回 None。
-    """
+
+def load_project(
+    ini_path: Path,
+) -> tuple[
+    list[Group],
+    list[SwitchMember],
+    list[SimpleSkipMember],
+    str,
+    str,
+] | None:
+    """加载工程文件。返回 groups、fixed_members、simple_skips、game、fingerprint。"""
     target = project_path_for(ini_path)
     if not target.exists():
         return None
@@ -141,14 +180,30 @@ def load_project(ini_path: Path) -> tuple[list[Group], list[GroupMember], str, s
         groups = [_dict_to_group(d) for d in groups_raw if isinstance(d, dict)]
         fixed_raw = data.get("fixed_members", [])
         fixed_members = [
-            member for member in (_dict_to_member(m) for m in fixed_raw)
+            member
+            for member in (_dict_to_member(m) for m in fixed_raw)
             if member is not None
         ] if isinstance(fixed_raw, list) else []
+        simple_raw = data.get("simple_skips", [])
+        simple_skips = [
+            member
+            for member in (_dict_to_simple_skip(m) for m in simple_raw)
+            if member is not None
+        ] if isinstance(simple_raw, list) else []
+        by_section = {member.section.casefold(): member for member in simple_skips}
+        for member in fixed_members:
+            if isinstance(member, SimpleSkipMember):
+                by_section.setdefault(member.section.casefold(), member)
+        for group in groups:
+            for member in group.members:
+                if isinstance(member, SimpleSkipMember):
+                    by_section.setdefault(member.section.casefold(), member)
+        simple_skips = list(by_section.values())
     except (TypeError, ValueError, KeyError):
         return None
     game = str(data.get("game", "auto"))
     fp = str(data.get("parts_fingerprint", ""))
-    return groups, fixed_members, game, fp
+    return groups, fixed_members, simple_skips, game, fp
 
 
 @dataclasses.dataclass(frozen=True)
