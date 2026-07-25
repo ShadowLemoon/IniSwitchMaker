@@ -21,9 +21,9 @@ IniSwitchMaker/
 │   ├── core/
 │   │   ├── ini_parser.py       # 原始 ini → IniDocument
 │   │   ├── ini_writer.py       # IniDocument + 分组方案 → 回写
-│   │   ├── project.py          # .switchproj.json 加载/保存
+│   │   ├── project.py          # .iswm.json 加载/保存
 │   │   ├── migrator.py         # 旧分组 → 新 ini 增量迁移
-│   │   └── backup.py
+│   │   └── rollback.py         # 保存前/恢复前回滚点
 │   ├── models/
 │   │   ├── ini_doc.py          # IniDocument / DrawCall
 │   │   └── group.py            # Group / GroupMember
@@ -61,6 +61,12 @@ IniSwitchMaker/
 | `if / elif / else / endif`（含 `$var`） | 发出"用户切换条件块"警告；解析仍按"忽略条件、收集块内 drawindexed"读取 |
 | `if / elif / else / endif`（含 `DRAW_TYPE` 等 3DMigoto 内建） | 不警告 |
 | 任意 `$active = ...` 赋值 | 设置 `has_active=True`，并加入 `existing_vars` |
+
+**`drawindexed` 参数语义**：
+
+- Direct3D 11 的三个参数依次是 `IndexCount, StartIndexLocation, BaseVertexLocation`。
+- 第一项是索引数量，不是可直接用于迁移的唯一顶点数量；只看这一行无法知道索引缓冲区实际引用了多少个不同顶点。
+- 增量迁移中的“顶点数”使用 XXMITools 紧邻注释 `; 名字 (数字)` 的括号数字。
 
 **部位识别（XXMITools 输出对齐）**：
 
@@ -108,7 +114,7 @@ class KeyBinding:
 
     用于：
         - 自动补全时避免变量/按键重名
-        - P4 增量迁移：从已手改 ini 反向重建切换组结构（var + values → 档位数）
+        - 识别已手改 ini 中已有的切换逻辑
     """
     section: str             # "KeyCoat"
     condition: str | None    # "$active == 1"
@@ -139,8 +145,8 @@ class IniDocument:
 @dataclass
 class GroupMember:
     section: str
-    index_in_section: int
-    label_snapshot: str      # 创建时的部位名，用于迁移匹配
+    label: str               # 完整标签，例如 "护肩 (351)"
+    raw_args: str            # drawindexed 等号右侧原文
 
 @dataclass
 class Group:
@@ -152,9 +158,10 @@ class Group:
 
 @dataclass
 class SwitchProject:
-    source_ini_name: str
-    source_sha256: str         # 历史草案字段；当前工程匹配不使用文件 sha256
-    rollback_path: str         # 可选：工具回滚点里的源 ini 副本
+    source_ini_path: str
+    parts_fingerprint: str
+    game: str
+    fixed_members: list[GroupMember]
     groups: list[Group]
 ```
 
@@ -208,14 +215,15 @@ class SwitchProject:
 
 ## 增量迁移（migrator）
 
-打开 ini 时若已存在同名 `.switchproj.json` 且 sha256 不一致 → 提示"源 ini 已变更，尝试迁移旧分组？"
+打开 ini 时若同路径 `.iswm.json` 的 `parts_fingerprint` 与新 ini 不一致，直接进入迁移：
 
-每个 `GroupMember` 匹配三色：
-- **绿**：`(section, label_snapshot)` 在新 ini 里唯一命中。
-- **黄**：`section` 命中但 `label` 变了 → 按 `index_in_section` 兜底；或 `label` 命中但 `section` 变了。
-- **红**：都对不上 → 占位禁用，UI 标红，让用户重新拖。
+- 只在旧成员所属的同一 section 内匹配。
+- 完整三元组 `(section, label, raw_args)` 仍存在：直接恢复。
+- 注释名字和括号顶点数相同、仅 `raw_args` 变化：自动更新到新 drawindexed 参数。
+- 注释名字相同、括号顶点数变化：逐项显示“旧顶点数 → 新顶点数”候选，由用户选择迁移或移除。
+- 未选择、名字变化、无法解析标签、section 改名/移动或候选歧义：移除该成员。
 
-新 ini 多出的 drawindexed 显示在左栏候选池，不自动入组。
+成员被移除后，各组 `stages` 会过滤被删索引并重排剩余成员索引；常显成员使用相同规则。新 ini 多出的 drawindexed 留在左栏候选池，不自动入组。映射弹窗关闭时终止本次打开，不覆盖旧工程文件。
 
 ## 国际化（i18n）
 
@@ -318,7 +326,7 @@ def locale_dir():
     - P2-H：EditorPage 顶部“保存”按钮 + `.tmp` 后 `os.replace` 原子写回；失败不污染原文件。
 - **P3** 工程文件，自动持久化 Group 配置 + 游戏类型识别 + 工程历史。详见 `.pai/plan/P3.md`。**已完成**
     - P3-A：工程文件路径 `projects/ini-switch-maker/projects/<ini-stem>-<hash6>.iswm.json`，存 `source_ini_path / parts_fingerprint / game / groups / fixed_members`。
-    - P3-B：打开 ini 时按 `parts_fingerprint` 恢复 Group、常显成员和游戏类型；指纹不匹配则不恢复，不提供旧工程强制恢复。
+    - P3-B：打开 ini 时按 `parts_fingerprint` 恢复 Group、常显成员和游戏类型；指纹不匹配时进入 P5 增量迁移流程。
     - P3-C：任何 Group、常显成员或游戏类型变更通过 AppState 的统一 hook 防抖序列化到 `.iswm.json`，不需要用户手动保存工程。
     - P3-D：JSON schema 版本号 `format_version: 1`，损坏 JSON 自动改名为 `.broken-<timestamp>` 兜底。
     - P3-E：工程历史弹窗支持列出工程、打开、刷新、删除。
@@ -332,7 +340,7 @@ def locale_dir():
     - P4-A：删除旧 `backup.py` 和打开时备份调用；打开 ini 不创建备份或回滚点。
     - P4-B：保存覆盖源 ini 前创建 `before_save` 回滚点，失败则中止保存。
     - P4-C：回滚历史按 `<ini-stem>-<pathhash6>` 隔离；恢复前创建 `before_restore` 回滚点，恢复后重新加载 ini。
-- **P5** 增量迁移（基于 parts_fingerprint/部位签名）：作者更新源 ini 后，按 `(section, label, raw_args)` 尽量迁移已有 Group；当前不兼容旧工程 schema。
+- **P5** 增量迁移（基于 `parts_fingerprint` / 部位签名）：**已完成**。指纹变化时直接迁移同 section、同名字同顶点数的成员；顶点数变化的成员逐项选择迁移或移除，移除后重排档位矩阵；映射弹窗关闭不会覆盖旧工程。
 - **P6** 质量收尾：按键合法性/冲突提示、空档位提示、英文翻译补全、手动测试清单和打包路径检查。
 
 ## 已知风险

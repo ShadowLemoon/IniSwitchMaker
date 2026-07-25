@@ -5,9 +5,23 @@
 ## 1. 部位身份与工程匹配
 
 - 部位身份使用三元组：`(section, label, raw_args)`。
+- `drawindexed = a, b, c` 的参数语义是 `IndexCount, StartIndexLocation, BaseVertexLocation`；第一项是索引数量，不能直接推出唯一顶点数量。
+- 增量迁移使用紧邻注释 `; 名字 (数字)` 的括号数字作为顶点数签名。
 - 工程是否匹配源 ini，只看 `parts_fingerprint`。
 - `parts_fingerprint` 基于每个 section 内的部位内容集合 `(label, raw_args)` 计算，和部位顺序、文件字节 sha256 无关。
 - 文件字节 `sha256` 不参与工程匹配，只作为回滚点元信息保存，用于识别历史文件内容。
+
+## 1.1 指纹不匹配时的增量迁移
+
+- 指纹不匹配时直接执行迁移，只在旧成员所属的同一 section 内查找：
+  - 完整三元组仍存在时直接恢复；
+  - 注释名字和括号顶点数相同、仅 `raw_args` 变化时自动更新；
+  - 注释名字相同但顶点数变化时，逐项列出新顶点数候选，由用户选择迁移或移除；
+  - 未选择、名字变化、标签无法解析、section 改名/移动或候选歧义时移除成员。
+- 组成员被移除后，`stages` 过滤被删索引并重排剩余索引；`fixed_members` 使用相同迁移规则。
+- 新 ini 多出的部位不自动加入旧组。
+- 顶点数映射弹窗关闭时，本次打开终止；加载流程不得覆盖原旧工程文件。
+- 迁移完成后才以新 `parts_fingerprint` 和新成员引用保存工程。
 
 ## 2. 常显成员
 
@@ -83,9 +97,9 @@
 
 ## 8. 已追踪与未追踪文件提示
 
-- 已有工程文件且 `parts_fingerprint` 匹配：视为已追踪工程。
-- 已追踪工程打开时不弹“检测到切换逻辑”和解析警告。
-- 未追踪文件若解析到 `$var` 条件切换逻辑，仍提示用户这是已有切换逻辑。
+- 存在同路径工程文件时视为已有工程：指纹匹配则直接恢复，指纹不匹配则进入增量迁移。
+- 已有工程打开时不重复弹“检测到切换逻辑”和解析警告。
+- 完全没有工程文件的 ini 若解析到 `$var` 条件切换逻辑，仍提示用户这是已有切换逻辑。
 
 ## 9. 回滚点
 
@@ -101,6 +115,8 @@
 - `app/core/ini_parser.py`：解析 section、drawindexed、变量、KeyBinding、切换逻辑警告、parts_fingerprint。
 - `app/core/ini_writer.py`：ISWM HEADER/SECTION 删除与重建、变量冲突检查、空 if 清理、完整文件回写。
 - `app/core/project.py`：工程文件保存/恢复、parts_fingerprint 匹配、fixed_members。
+- `app/core/migrator.py`：自动迁移候选、顶点数变化项、成员移除和档位索引重排。
 - `app/core/rollback.py`：保存前/恢复前回滚点创建、列表枚举和原子恢复。
 - `app/core/game_template.py`：各游戏 `$active = 1` 目标节规则。
+- `app/ui/migration_dialog.py`：顶点数变化成员的逐项映射弹窗。
 - `app/ui/parts_pool.py`：常显右键菜单、managed/fixed 置灰与禁拖。

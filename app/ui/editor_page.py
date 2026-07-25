@@ -30,13 +30,22 @@ from qfluentwidgets import (
 from app.core.game_template import GAME_DISPLAY_NAMES, GameKind, detect_game
 from app.core.ini_parser import parse_ini
 from app.core.ini_writer import render_full_ini
+from app.core.migrator import (
+    apply_migration,
+    prepare_migration,
+)
 from app.core.project import load_project, save_project
-from app.core.rollback import RollbackError, create_rollback_point, restore_rollback_point
+from app.core.rollback import (
+    RollbackError,
+    create_rollback_point,
+    restore_rollback_point,
+)
 from app.i18n.core import _
 from app.i18n.retranslatable import RetranslatableMixin
 from app.ui.group_list import GroupList
-from app.ui.parts_pool import PartsPool
 from app.ui.group_meta_bar import GroupMetaBar
+from app.ui.migration_dialog import MigrationMappingDialog
+from app.ui.parts_pool import PartsPool
 from app.ui.preview_panel import PreviewPanel
 from app.ui.project_history_dialog import ProjectHistoryDialog
 from app.ui.rollback_history_dialog import RollbackHistoryDialog
@@ -337,17 +346,17 @@ class EditorPage(QWidget, RetranslatableMixin):
 
     def load_ini(self, path: str) -> None:
         # 整个加载流程期间挂起自动持久化，避免 set_document/set_groups 的副作用
-        # 把 .iswm.json 落盘为空 groups。流程结束后恢复，并主动落盘一次最终状态。
+        # 把 .iswm.json 落盘为空 groups。只有完整加载成功后才主动落盘最终状态。
+        loaded = False
         self._loading = True
         try:
-            self._load_ini_inner(path)
+            loaded = self._load_ini_inner(path)
         finally:
             self._loading = False
-        # 加载完后主动落盘一次（如果有 doc 的话）
-        if self._state.document() is not None:
+        if loaded and self._state.document() is not None:
             self._persist_project()
 
-    def _load_ini_inner(self, path: str) -> None:
+    def _load_ini_inner(self, path: str) -> bool:
         # 1. 解析
         try:
             doc = parse_ini(path)
@@ -359,19 +368,56 @@ class EditorPage(QWidget, RetranslatableMixin):
                 position=InfoBarPosition.TOP,
                 duration=4000,
             )
-            return
+            return False
 
-        # 2. 尝试 load_project 看是否有匹配的工程；指纹匹配则视为"已追踪"，
-        #    无需弹"切换块"提示窗——用户上次已经选择过了。
+        # 2. 读取工程。指纹一致时直接恢复；不一致时先完成迁移选择，
+        #    再注入 state，避免用户取消映射后污染当前状态或覆盖旧工程。
         proj = load_project(doc.path)
-        is_tracked = (
+        project_matches = (
             proj is not None
-            and proj[3]                          # saved_fp 非空
-            and proj[3] == doc.parts_fingerprint  # 指纹匹配
+            and bool(proj[3])
+            and proj[3] == doc.parts_fingerprint
         )
+        restored_groups = None
+        restored_fixed_members = None
+        restored_game = None
+        migration_summary = None
 
-        # 4. 已含切换块且尚未被任何工程追踪：弹窗让用户决定是否继续
-        if doc.has_user_switch_block and not is_tracked:
+        if proj is not None:
+            saved_groups, saved_fixed_members, saved_game, _saved_fp = proj
+            restored_game = saved_game
+            if project_matches:
+                restored_groups = saved_groups
+                restored_fixed_members = saved_fixed_members
+            else:
+                preparation = prepare_migration(
+                    doc, saved_groups, saved_fixed_members
+                )
+                resolved = dict(preparation.resolved)
+                if preparation.changes:
+                    mapping_dialog = MigrationMappingDialog(
+                        preparation.changes,
+                        unavailable_count=len(preparation.unavailable),
+                        parent=self.window(),
+                    )
+                    if not mapping_dialog.exec():
+                        return False
+                    for old_key, target in mapping_dialog.choices().items():
+                        if target is not None:
+                            resolved[old_key] = target
+
+                migration = apply_migration(
+                    saved_groups, saved_fixed_members, resolved
+                )
+                restored_groups = migration.groups
+                restored_fixed_members = migration.fixed_members
+                migration_summary = (
+                    migration.kept_count,
+                    migration.removed_count,
+                )
+
+        # 3. 只有完全没有工程文件时，才对已有外部切换块继续使用原确认流程。
+        if doc.has_user_switch_block and proj is None:
             n_keys = len(doc.key_bindings)
             n_vars = len({kb.var for kb in doc.key_bindings})
             mb = MessageBox(
@@ -386,12 +432,10 @@ class EditorPage(QWidget, RetranslatableMixin):
             mb.yesButton.setText(_("继续打开"))
             mb.cancelButton.setText(_("取消"))
             if not mb.exec():
-                # 用户取消：不加载
-                return
+                return False
 
-        # 5. 注入 state
+        # 4. 注入 state
         self._state.set_document(doc)
-        # 自动识别游戏类型并同步到下拉
         detected = detect_game(doc.raw_lines)
         if detected != GameKind.UNKNOWN:
             self._state.set_game(detected)
@@ -401,33 +445,19 @@ class EditorPage(QWidget, RetranslatableMixin):
             self._sync_game_combo(GameKind.AUTO)
         self.lbl_path.setText(str(doc.path))
 
-        # 6. 应用刚才已经拿到的 proj 结果（指纹匹配则恢复，否则警告）
-        if proj is not None:
-            saved_groups, saved_fixed_members, saved_game, saved_fp = proj
-            if saved_fp and saved_fp == doc.parts_fingerprint:
-                self._state.set_groups(saved_groups)
-                self._state.set_fixed_members(saved_fixed_members)
-                try:
-                    gk = GameKind(saved_game)
-                except ValueError:
-                    gk = GameKind.AUTO
-                if gk != GameKind.AUTO:
-                    self._state.set_game(gk)
-                    self._sync_game_combo(gk)
-            else:
-                InfoBar.warning(
-                    title=_("源 ini 已变更"),
-                    content=_(
-                        "工程文件存在但部位指纹不匹配（部位列表或顶点数变了），"
-                        "已暂不恢复旧分组。增量迁移将在后续版本提供。"
-                    ),
-                    parent=self,
-                    position=InfoBarPosition.TOP,
-                    duration=6000,
-                )
+        if restored_groups is not None and restored_fixed_members is not None:
+            self._state.set_groups(restored_groups)
+            self._state.set_fixed_members(restored_fixed_members)
+            try:
+                gk = GameKind(restored_game)
+            except (TypeError, ValueError):
+                gk = GameKind.AUTO
+            if gk != GameKind.AUTO:
+                self._state.set_game(gk)
+                self._sync_game_combo(gk)
 
-        # 6. 提示：已追踪工程不重复弹解析警告（用户上次已经看过）
-        if doc.warnings and not is_tracked:
+        # 5. 已有工程（包括本次已迁移）不重复弹解析警告。
+        if doc.warnings and proj is None:
             extra = (
                 _("\n...还有 {n} 条").format(n=len(doc.warnings) - 3)
                 if len(doc.warnings) > 3 else ""
@@ -439,6 +469,18 @@ class EditorPage(QWidget, RetranslatableMixin):
                 position=InfoBarPosition.TOP,
                 duration=6000,
             )
+        elif migration_summary is not None:
+            kept_count, removed_count = migration_summary
+            InfoBar.success(
+                title=_("迁移完成"),
+                content=_("保留 {kept} 个成员，移除 {removed} 个成员。").format(
+                    kept=kept_count,
+                    removed=removed_count,
+                ),
+                parent=self,
+                position=InfoBarPosition.TOP,
+                duration=5000,
+            )
         else:
             InfoBar.success(
                 title=_("已加载"),
@@ -447,3 +489,4 @@ class EditorPage(QWidget, RetranslatableMixin):
                 position=InfoBarPosition.TOP,
                 duration=2500,
             )
+        return True

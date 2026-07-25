@@ -13,3 +13,38 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
+
+#: app/ui/editor_page.py
+msgid "迁移完成"
+msgstr "迁移完成"
+
+msgid "保留 {kept} 个成员，移除 {removed} 个成员。"
+msgstr "保留 {kept} 个成员，移除 {removed} 个成员。"
+
+#: app/ui/migration_dialog.py
+msgid "[{section}] {name}：顶点数 {count}"
+msgstr "[{section}] {name}：顶点数 {count}"
+
+msgid "迁移到顶点数 {count}（{args}）"
+msgstr "迁移到顶点数 {count}（{args}）"
+
+msgid "选择顶点数迁移"
+msgstr "选择顶点数迁移"
+
+msgid "不迁移（移除该成员）"
+msgstr "不迁移（移除该成员）"
+
+msgid "应用迁移"
+msgstr "应用迁移"
+
+msgid "迁移目标重复"
+msgstr "迁移目标重复"
+
+msgid "同一个新部位不能同时对应多个旧部位，请重新选择。"
+msgstr "同一个新部位不能同时对应多个旧部位，请重新选择。"
+
+msgid "以下项目名字相同但顶点数发生变化，请逐项选择。未选择的项目会从原分组或常显列表移除。另有 {n} 个项目无法按同一 section、同一名字匹配，也会被移除。"
+msgstr "以下项目名字相同但顶点数发生变化，请逐项选择。未选择的项目会从原分组或常显列表移除。另有 {n} 个项目无法按同一 section、同一名字匹配，也会被移除。"
+
+msgid "以下项目名字相同但顶点数发生变化，请逐项选择。未选择的项目会从原分组或常显列表移除。"
+msgstr "以下项目名字相同但顶点数发生变化，请逐项选择。未选择的项目会从原分组或常显列表移除。"
