@@ -54,6 +54,11 @@ class AppState(QObject):
         self.groups_changed.emit()
         self.current_group_changed.emit(-1)
 
+    def replace_document(self, doc: IniDocument) -> None:
+        """刷新当前源 INI 快照，但保留组、常显、简单跳过项和当前选中组。"""
+        self._doc = doc
+        self.document_changed.emit(doc)
+
     # ---- 切换组 ----
     def groups(self) -> list[Group]:
         return self._groups

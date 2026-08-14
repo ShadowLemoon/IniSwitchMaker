@@ -89,6 +89,9 @@ class IniDocument:
     raw_lines: list[str]
     """原始行（不含行尾）。用于回写时精确插入/替换。"""
 
+    source_sha256: str = ""
+    """解析时源文件原始字节的 sha256，用于保存前检测磁盘文件是否被外部修改。"""
+
     parts_fingerprint: str = ""
     """业务指纹：基于"所有 TextureOverride 节 + 每个节的部位列表 + 每个部位的 (label, raw_args)"
     计算的 sha256。用于工程文件匹配：

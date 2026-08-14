@@ -28,10 +28,12 @@ class MigrationMappingDialog(MessageBoxBase, RetranslatableMixin):
         changes: list[MigrationChange],
         unavailable: set[MemberKey] | None = None,
         parent: QWidget | None = None,
+        cancel_text: str | None = None,
     ) -> None:
         super().__init__(parent)
         self._changes = changes
         self._unavailable = tuple(sorted(unavailable or set()))
+        self._cancel_text = cancel_text
         self._old_labels: list[BodyLabel] = []
         self._combos: list[ComboBox] = []
         self._options: list[list[DrawIndexedMember | None]] = []
@@ -147,7 +149,7 @@ class MigrationMappingDialog(MessageBoxBase, RetranslatableMixin):
                 )
 
         self.yesButton.setText(_("应用选择"))
-        self.cancelButton.setText(_("取消打开"))
+        self.cancelButton.setText(self._cancel_text or _("取消打开"))
 
     def choices(self) -> dict[MemberKey, DrawIndexedMember | None]:
         return dict(self._choices)

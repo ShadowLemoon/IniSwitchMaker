@@ -50,17 +50,23 @@ _CONTROL_RE = re.compile(r"^\s*(if|elif|else|endif)\b", re.IGNORECASE)
 _IF_USER_VAR_RE = re.compile(r"^\s*(?:if|elif)\b.*\$\w+", re.IGNORECASE)
 
 
-def _read_text(path: Path) -> tuple[str, str, str]:
+def _read_text(path: Path) -> tuple[str, str, str, str]:
     raw = path.read_bytes()
+    source_sha256 = hashlib.sha256(raw).hexdigest()
     line_ending = "\r\n" if b"\r\n" in raw[:4096] else "\n"
     if raw.startswith(b"\xef\xbb\xbf"):
-        return raw.decode("utf-8-sig"), "utf-8-sig", line_ending
+        return raw.decode("utf-8-sig"), "utf-8-sig", line_ending, source_sha256
     for enc in ("utf-8", "gbk"):
         try:
-            return raw.decode(enc), enc, line_ending
+            return raw.decode(enc), enc, line_ending, source_sha256
         except UnicodeDecodeError:
             continue
-    return raw.decode("utf-8", errors="replace"), "utf-8", line_ending
+    return (
+        raw.decode("utf-8", errors="replace"),
+        "utf-8",
+        line_ending,
+        source_sha256,
+    )
 
 
 def _classify_section(name: str) -> str:
@@ -80,7 +86,7 @@ def _classify_section(name: str) -> str:
 def parse_ini(path: str | Path) -> IniDocument:
     """解析 ini 文件为 IniDocument。"""
     path = Path(path)
-    text, encoding, line_ending = _read_text(path)
+    text, encoding, line_ending, source_sha256 = _read_text(path)
     lines = text.splitlines()
 
     doc = IniDocument(
@@ -88,6 +94,7 @@ def parse_ini(path: str | Path) -> IniDocument:
         encoding=encoding,
         line_ending=line_ending,
         raw_lines=lines,
+        source_sha256=source_sha256,
     )
 
     current_section: str | None = None

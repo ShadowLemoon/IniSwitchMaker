@@ -282,17 +282,80 @@ class EditorPage(QWidget, RetranslatableMixin):
             self.cb_game.setCurrentIndex(0)
         self._suppress_game_signal = False
 
+    def _run_migration(
+        self,
+        doc,
+        groups,
+        fixed_group,
+        *,
+        cancel_text: str,
+    ):
+        """运行与打开工程相同的迁移选择流程；取消时返回 None。"""
+        preparation = prepare_migration(doc, groups, fixed_group)
+        resolved = dict(preparation.resolved)
+        if preparation.changes:
+            mapping_dialog = MigrationMappingDialog(
+                preparation.changes,
+                unavailable=preparation.unavailable,
+                parent=self.window(),
+                cancel_text=cancel_text,
+            )
+            if not mapping_dialog.exec():
+                return None
+            for old_key, target in mapping_dialog.choices().items():
+                if target is not None:
+                    resolved[old_key] = target
+        return apply_migration(groups, fixed_group, resolved)
+
     def _on_save(self) -> None:
         doc = self._state.document()
         if doc is None:
             return
+
+        target = Path(doc.path)
+        try:
+            disk_doc = parse_ini(target)
+        except Exception as e:  # noqa: BLE001
+            InfoBar.error(
+                title=_("保存前校验失败"),
+                content=str(e),
+                parent=self,
+                position=InfoBarPosition.TOP,
+                duration=5000,
+            )
+            return
+
+        migration = None
+        migration_summary = None
+        current_index = self._state.current_index()
+        groups_for_save = self._state.groups()
+        fixed_group_for_save = self._state.fixed_group()
+        simple_skips_for_save = list(self._state.simple_skips())
+        if disk_doc.source_sha256 != doc.source_sha256:
+            migration = self._run_migration(
+                disk_doc,
+                groups_for_save,
+                fixed_group_for_save,
+                cancel_text=_("取消保存"),
+            )
+            if migration is None:
+                return
+
+            doc = disk_doc
+            groups_for_save = migration.groups
+            fixed_group_for_save = migration.fixed_group
+            migration_summary = (
+                migration.kept_count,
+                migration.removed_count,
+            )
+
         try:
             text = render_full_ini(
                 doc,
-                self._state.groups(),
+                groups_for_save,
                 self._state.game(),
-                simple_skips=self._state.simple_skips(),
-                fixed_group=self._state.fixed_group(),
+                simple_skips=simple_skips_for_save,
+                fixed_group=fixed_group_for_save,
             )
         except Exception as e:  # noqa: BLE001
             InfoBar.error(
@@ -305,7 +368,6 @@ class EditorPage(QWidget, RetranslatableMixin):
             return
 
         # 覆盖源 ini 前先创建回滚点；失败则中止保存。
-        target = Path(doc.path)
         try:
             rollback = create_rollback_point(target, "before_save")
         except RollbackError as e:
@@ -341,14 +403,51 @@ class EditorPage(QWidget, RetranslatableMixin):
             )
             return
 
+        # 更新内存中的精确源快照，避免下一次保存把本次写回误判为外部修改。
+        try:
+            refreshed_doc = parse_ini(target)
+        except Exception as e:  # noqa: BLE001
+            InfoBar.warning(
+                title=_("已保存，但刷新内存快照失败"),
+                content=_("文件已写入且回滚点已创建，请重新打开 ini。\n{error}").format(
+                    error=str(e)
+                ),
+                parent=self,
+                position=InfoBarPosition.TOP,
+                duration=6000,
+            )
+            return
+        if migration is None:
+            self._state.replace_document(refreshed_doc)
+        else:
+            self._loading = True
+            try:
+                self._state.replace_document(refreshed_doc)
+                self._state.restore_project_configuration(
+                    migration.groups,
+                    migration.fixed_group,
+                    simple_skips_for_save,
+                )
+                self._state.set_current_group(current_index)
+            finally:
+                self._loading = False
+        self._persist_project()
+
+        content = _("{name}（回滚点：{rollback}）").format(
+            name=str(target.name), rollback=rollback.ini_path.name,
+        )
+        if migration_summary is not None:
+            kept_count, removed_count = migration_summary
+            content += _("\n保存前已迁移：保留 {kept} 个成员，移除 {removed} 个成员。").format(
+                kept=kept_count,
+                removed=removed_count,
+            )
         InfoBar.success(
             title=_("已保存"),
-            content=_("{name}（回滚点：{rollback}）").format(
-                name=str(target.name), rollback=rollback.ini_path.name,
-            ),
+            content=content,
             parent=self,
             position=InfoBarPosition.TOP,
-            duration=2500,
+            duration=3500 if migration_summary is not None else 2500,
         )
 
     def load_ini(self, path: str) -> None:
@@ -405,25 +504,14 @@ class EditorPage(QWidget, RetranslatableMixin):
                 restored_groups = saved_groups
                 restored_fixed_group = saved_fixed_group
             else:
-                preparation = prepare_migration(
-                    doc, saved_groups, saved_fixed_group
+                migration = self._run_migration(
+                    doc,
+                    saved_groups,
+                    saved_fixed_group,
+                    cancel_text=_("取消打开"),
                 )
-                resolved = dict(preparation.resolved)
-                if preparation.changes:
-                    mapping_dialog = MigrationMappingDialog(
-                        preparation.changes,
-                        unavailable=preparation.unavailable,
-                        parent=self.window(),
-                    )
-                    if not mapping_dialog.exec():
-                        return False
-                    for old_key, target in mapping_dialog.choices().items():
-                        if target is not None:
-                            resolved[old_key] = target
-
-                migration = apply_migration(
-                    saved_groups, saved_fixed_group, resolved
-                )
+                if migration is None:
+                    return False
                 restored_groups = migration.groups
                 restored_fixed_group = migration.fixed_group
                 migration_summary = (

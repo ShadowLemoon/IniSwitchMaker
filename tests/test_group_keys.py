@@ -4,8 +4,12 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication
 
 from app.core import project
 from app.core.ini_parser import parse_ini
@@ -17,6 +21,10 @@ from app.core.ini_writer import (
 from app.core.migrator import apply_migration, member_key
 from app.core.preview import render_group_snippet
 from app.models import DrawIndexedMember, FixedGroup, Group, IniDocument
+from app.ui.editor_page import EditorPage
+from app.ui.state import AppState
+
+_APP = QApplication.instance() or QApplication([])
 
 
 def make_doc(
@@ -122,6 +130,16 @@ class GroupKeyTests(unittest.TestCase):
         assert loaded is not None
         self.assertEqual(loaded[0][0].back, "VK_LEFT")
 
+    def test_source_sha_changes_even_when_parts_fingerprint_does_not(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "sample.ini"
+            path.write_text("; first\n[Constants]\nglobal $x = 0\n", encoding="utf-8")
+            before = parse_ini(path)
+            path.write_text("; second\n[Constants]\nglobal $x = 0\n", encoding="utf-8")
+            after = parse_ini(path)
+        self.assertNotEqual(before.source_sha256, after.source_sha256)
+        self.assertEqual(before.parts_fingerprint, after.parts_fingerprint)
+
     def test_migration_preserves_back(self) -> None:
         old = DrawIndexedMember("TextureOverrideBody", "Body (10)", "1, 2, 3")
         new = DrawIndexedMember("TextureOverrideBody", "Body (10)", "4, 5, 6")
@@ -139,6 +157,107 @@ class GroupKeyTests(unittest.TestCase):
             {member_key(old): new},
         )
         self.assertEqual(result.groups[0].back, "VK_LEFT")
+
+    def test_failed_save_does_not_persist_or_apply_migration(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "sample.ini"
+            path.write_text(
+                "[TextureOverrideBody]\n"
+                "hash = abc\n"
+                "match_first_index = 0\n"
+                "; Body (10)\n"
+                "drawindexed = 1, 2, 3\n",
+                encoding="utf-8",
+            )
+            memory_doc = parse_ini(path)
+            old_member = DrawIndexedMember(
+                "TextureOverrideBody", "Body (10)", "1, 2, 3"
+            )
+            group = Group(
+                "Body",
+                "VK_RIGHT",
+                "$body",
+                members=[old_member],
+                stages=[[0]],
+            )
+
+            state = AppState()
+            page = EditorPage(state)
+            state.set_document(memory_doc)
+            state.set_groups([group])
+            path.write_text("[KeyBody]\nkey = VK_F1\n", encoding="utf-8")
+
+            with (
+                patch.object(page, "_persist_project") as persist,
+                patch("app.ui.editor_page.create_rollback_point") as rollback,
+                patch("app.ui.editor_page.InfoBar.error") as error,
+            ):
+                page._on_save()
+
+            persist.assert_not_called()
+            rollback.assert_not_called()
+            error.assert_called_once()
+            self.assertEqual(state.groups()[0].members, [old_member])
+            self.assertEqual(state.document().source_sha256, memory_doc.source_sha256)
+            self.assertEqual(path.read_text(encoding="utf-8"), "[KeyBody]\nkey = VK_F1\n")
+
+    def test_save_migrates_when_disk_snapshot_differs_from_memory(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "sample.ini"
+            path.write_text(
+                "[TextureOverrideBody]\n"
+                "hash = abc\n"
+                "match_first_index = 0\n"
+                "; Body (10)\n"
+                "drawindexed = 1, 2, 3\n",
+                encoding="utf-8",
+            )
+            memory_doc = parse_ini(path)
+            old_member = DrawIndexedMember(
+                "TextureOverrideBody", "Body (10)", "1, 2, 3"
+            )
+            group = Group(
+                "Body",
+                "VK_RIGHT",
+                "$body",
+                members=[old_member],
+                stages=[[0]],
+                back="VK_LEFT",
+            )
+
+            state = AppState()
+            page = EditorPage(state)
+            state.set_document(memory_doc)
+            state.set_groups([group])
+
+            path.write_text(
+                "[TextureOverrideBody]\n"
+                "hash = abc\n"
+                "match_first_index = 0\n"
+                "; Body (10)\n"
+                "drawindexed = 4, 5, 6\n",
+                encoding="utf-8",
+            )
+
+            rollback = SimpleNamespace(ini_path=Path("rollback.ini"))
+            with (
+                patch.object(page, "_persist_project"),
+                patch("app.ui.editor_page.create_rollback_point", return_value=rollback),
+                patch("app.ui.editor_page.InfoBar.success"),
+                patch("app.ui.editor_page.InfoBar.warning"),
+                patch("app.ui.editor_page.InfoBar.error"),
+            ):
+                page._on_save()
+
+            saved = path.read_text(encoding="utf-8")
+            current_group = state.groups()[0]
+            self.assertEqual(current_group.members[0].raw_args, "4, 5, 6")
+            self.assertEqual(current_group.back, "VK_LEFT")
+            self.assertIn("drawindexed = 4, 5, 6", saved)
+            self.assertEqual(
+                state.document().source_sha256,
+                parse_ini(path).source_sha256,
+            )
 
 
 if __name__ == "__main__":
