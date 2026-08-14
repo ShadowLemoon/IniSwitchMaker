@@ -7,7 +7,15 @@ from __future__ import annotations
 
 from PySide6.QtCore import QMimeData, Qt
 from PySide6.QtGui import QDrag
-from PySide6.QtWidgets import QHBoxLayout, QListWidgetItem, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QListWidgetItem,
+    QLayout,
+    QSizePolicy,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
 from qfluentwidgets import (
     Action,
     CaptionLabel,
@@ -16,11 +24,12 @@ from qfluentwidgets import (
     ListWidget,
     MessageBox,
     PrimaryPushButton,
+    PushButton,
     RoundMenu,
     ScrollArea,
     StrongBodyLabel,
-    SubtitleLabel,
     isDarkTheme,
+    qconfig,
 )
 
 from app.i18n.core import _
@@ -38,6 +47,7 @@ from app.ui.state import AppState
 
 DRAWCALL_MIME = "application/x-iniswitchmaker-drawcall"
 SIMPLE_SKIP_MIME = "application/x-iniswitchmaker-simple-skip"
+MAX_VISIBLE_PART_ROWS = 6
 
 
 class _DrawCallList(ListWidget):
@@ -99,10 +109,15 @@ class PartsPool(QWidget, RetranslatableMixin):
         super().__init__(parent)
         self._state = state
         self._section_lists: dict[str, _DrawCallList] = {}
+        self._section_headers: dict[str, QToolButton] = {}
+        self._section_expanded: dict[str, bool] = {}
+        self._simple_skip_expanded = True
+        self._fold_state_source: str | None = None
         self._sections_container: QWidget | None = None
         self._build_ui()
         self._state.document_changed.connect(self._on_document_changed)
         self._state.groups_changed.connect(self._refresh_all_states)
+        qconfig.themeChanged.connect(self._on_theme_changed)
         self._bind_i18n()
 
     def _build_ui(self) -> None:
@@ -120,9 +135,33 @@ class PartsPool(QWidget, RetranslatableMixin):
         title_bar.addWidget(self.btn_add_skip)
         root.addLayout(title_bar)
 
-        self.skip_title = SubtitleLabel("")
-        self.skip_title.setVisible(False)
-        root.addWidget(self.skip_title)
+        fold_bar = QHBoxLayout()
+        fold_bar.setSpacing(8)
+        self.btn_collapse_all = PushButton(FluentIcon.UP, "")
+        self.btn_collapse_all.setEnabled(False)
+        self.btn_collapse_all.clicked.connect(self._collapse_all_sections)
+        fold_bar.addWidget(self.btn_collapse_all, 1)
+        self.btn_expand_all = PushButton(FluentIcon.DOWN, "")
+        self.btn_expand_all.setEnabled(False)
+        self.btn_expand_all.clicked.connect(self._expand_all_sections)
+        fold_bar.addWidget(self.btn_expand_all, 1)
+        root.addLayout(fold_bar)
+
+        self.simple_skip_header = QToolButton()
+        self.simple_skip_header.setVisible(False)
+        self.simple_skip_header.setCheckable(True)
+        self.simple_skip_header.setChecked(True)
+        self.simple_skip_header.setArrowType(Qt.ArrowType.DownArrow)
+        self.simple_skip_header.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self.simple_skip_header.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed,
+        )
+        self._apply_section_header_style(self.simple_skip_header)
+        self.simple_skip_header.toggled.connect(self._set_simple_skip_expanded)
+        root.addWidget(self.simple_skip_header)
 
         self.simple_skip_list = _SimpleSkipList()
         self.simple_skip_list.setVisible(False)
@@ -150,6 +189,9 @@ class PartsPool(QWidget, RetranslatableMixin):
         self._sections_layout = QVBoxLayout(self._sections_container)
         self._sections_layout.setContentsMargins(0, 0, 0, 0)
         self._sections_layout.setSpacing(8)
+        self._sections_layout.setSizeConstraint(
+            QLayout.SizeConstraint.SetMinAndMaxSize
+        )
         self._sections_layout.addStretch(1)
 
         self.scroll.setWidget(self._sections_container)
@@ -158,8 +200,104 @@ class PartsPool(QWidget, RetranslatableMixin):
     def retranslate_ui(self) -> None:
         self.title.setText(_("部位池"))
         self.btn_add_skip.setText(_("添加简单跳过 IB"))
-        self.skip_title.setText(_("简单跳过 IB"))
+        self.btn_collapse_all.setText(_("全部收起"))
+        self.btn_expand_all.setText(_("全部展开"))
+        self._refresh_simple_skip_header()
         self.empty_hint.setText(_("（尚未加载 ini，可拖入或用左上角按钮选择）"))
+
+    @staticmethod
+    def _apply_section_header_style(header: QToolButton) -> None:
+        if isDarkTheme():
+            text_color = "#F5F5F5"
+            background = "rgba(255, 255, 255, 0.08)"
+            hover_background = "rgba(255, 255, 255, 0.16)"
+            border_color = "rgba(255, 255, 255, 0.12)"
+        else:
+            text_color = "#202020"
+            background = "rgba(0, 0, 0, 0.05)"
+            hover_background = "rgba(0, 0, 0, 0.11)"
+            border_color = "rgba(0, 0, 0, 0.10)"
+        header.setStyleSheet(
+            "QToolButton {"
+            f" color: {text_color};"
+            f" background-color: {background};"
+            f" border: 1px solid {border_color};"
+            " border-radius: 6px; padding: 6px; text-align: left;"
+            " font-weight: 600;"
+            "}"
+            "QToolButton:hover {"
+            f" background-color: {hover_background};"
+            "}"
+        )
+
+    def _refresh_section_header_styles(self) -> None:
+        self._apply_section_header_style(self.simple_skip_header)
+        for header in self._section_headers.values():
+            self._apply_section_header_style(header)
+
+    @staticmethod
+    def _update_section_list_height(section_list: _DrawCallList) -> None:
+        visible_rows = min(MAX_VISIBLE_PART_ROWS, section_list.count())
+        content_height = sum(
+            max(1, section_list.sizeHintForRow(row))
+            for row in range(visible_rows)
+        )
+        target_height = content_height + section_list.frameWidth() * 2 + 2
+        section_list.setFixedHeight(target_height)
+
+    def _refresh_section_list_heights(self) -> None:
+        for section_list in self._section_lists.values():
+            self._update_section_list_height(section_list)
+
+    def _refresh_simple_skip_header(self) -> None:
+        count = len(self._state.simple_skips())
+        self.simple_skip_header.setText(
+            _("简单跳过 IB · {count}").format(count=count)
+        )
+
+    def _refresh_fold_buttons(self) -> None:
+        has_groups = bool(self._section_headers) or self.simple_skip_header.isVisible()
+        self.btn_collapse_all.setEnabled(has_groups)
+        self.btn_expand_all.setEnabled(has_groups)
+
+    def _set_simple_skip_expanded(self, expanded: bool) -> None:
+        self._simple_skip_expanded = expanded
+        has_members = (
+            self._state.document() is not None
+            and bool(self._state.simple_skips())
+        )
+        self.simple_skip_list.setVisible(has_members and expanded)
+        self.simple_skip_header.setArrowType(
+            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+        )
+
+    def _set_section_expanded(self, section_name: str, expanded: bool) -> None:
+        self._section_expanded[section_name] = expanded
+        section_list = self._section_lists.get(section_name)
+        if section_list is not None:
+            section_list.setVisible(expanded)
+        header = self._section_headers.get(section_name)
+        if header is not None:
+            header.setArrowType(
+                Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+            )
+
+    def _collapse_all_sections(self) -> None:
+        if self.simple_skip_header.isVisible():
+            self.simple_skip_header.setChecked(False)
+        for header in self._section_headers.values():
+            header.setChecked(False)
+
+    def _expand_all_sections(self) -> None:
+        if self.simple_skip_header.isVisible():
+            self.simple_skip_header.setChecked(True)
+        for header in self._section_headers.values():
+            header.setChecked(True)
+
+    def _on_theme_changed(self, _theme) -> None:
+        self._refresh_section_header_styles()
+        self._refresh_section_list_heights()
+        self._refresh_all_states()
 
     def _apply_item_state(
         self,
@@ -210,8 +348,9 @@ class PartsPool(QWidget, RetranslatableMixin):
         self.simple_skip_list.clear()
         has_doc = self._state.document() is not None
         members = self._state.simple_skips()
-        self.skip_title.setVisible(has_doc)
-        self.simple_skip_list.setVisible(has_doc and bool(members))
+        has_members = has_doc and bool(members)
+        self._refresh_simple_skip_header()
+        self.simple_skip_header.setVisible(has_members)
         for member in members:
             item = QListWidgetItem("")
             item.setData(Qt.UserRole, member)
@@ -219,6 +358,13 @@ class PartsPool(QWidget, RetranslatableMixin):
             self.simple_skip_list.addItem(item)
         if members:
             self.simple_skip_list.setMaximumHeight(min(180, 52 * len(members) + 8))
+        self.simple_skip_list.setVisible(has_members and self._simple_skip_expanded)
+        self.simple_skip_header.setArrowType(
+            Qt.ArrowType.DownArrow
+            if self._simple_skip_expanded
+            else Qt.ArrowType.RightArrow
+        )
+        self._refresh_fold_buttons()
 
     def _validate_simple_skip(
         self,
@@ -361,7 +507,15 @@ class PartsPool(QWidget, RetranslatableMixin):
         menu.exec(section_list.viewport().mapToGlobal(pos), ani=True)
 
     def _on_document_changed(self, doc: IniDocument | None) -> None:
+        source_key = str(doc.path.resolve()).casefold() if doc is not None else None
+        if source_key != self._fold_state_source:
+            self._section_expanded.clear()
+            self._simple_skip_expanded = True
+            self.simple_skip_header.setChecked(True)
+        self._fold_state_source = source_key
+
         self._section_lists.clear()
+        self._section_headers.clear()
         while self._sections_layout.count() > 1:
             item = self._sections_layout.takeAt(0)
             widget = item.widget()
@@ -375,13 +529,13 @@ class PartsPool(QWidget, RetranslatableMixin):
             self.empty_hint.setVisible(True)
             return
         self.empty_hint.setVisible(False)
+        self._section_expanded = {
+            name: self._section_expanded.get(name, True)
+            for name in doc.sections
+        }
 
         insert_at = 0
         for section_name, calls in doc.sections.items():
-            head = SubtitleLabel(f"[{section_name}]")
-            self._sections_layout.insertWidget(insert_at, head)
-            insert_at += 1
-
             section_list = _DrawCallList()
             section_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             section_list.customContextMenuRequested.connect(
@@ -389,12 +543,38 @@ class PartsPool(QWidget, RetranslatableMixin):
                     list_widget, pos
                 )
             )
-            section_list.setMaximumHeight(min(220, 28 * len(calls) + 8))
             for call in calls:
                 item = QListWidgetItem("")
                 item.setData(Qt.UserRole, call)
                 self._apply_item_state(item, call)
                 section_list.addItem(item)
+            self._update_section_list_height(section_list)
+
+            expanded = self._section_expanded[section_name]
+            header = QToolButton()
+            header.setText(f"[{section_name}] · {len(calls)}")
+            header.setCheckable(True)
+            header.setChecked(expanded)
+            header.setArrowType(
+                Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+            )
+            header.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            header.setSizePolicy(
+                QSizePolicy.Policy.Expanding,
+                QSizePolicy.Policy.Fixed,
+            )
+            self._apply_section_header_style(header)
+
+            header.toggled.connect(
+                lambda is_expanded, name=section_name: self._set_section_expanded(
+                    name, is_expanded
+                )
+            )
+            section_list.setVisible(expanded)
+            self._sections_layout.insertWidget(insert_at, header)
+            insert_at += 1
             self._sections_layout.insertWidget(insert_at, section_list)
             insert_at += 1
             self._section_lists[section_name] = section_list
+            self._section_headers[section_name] = header
+        self._refresh_fold_buttons()
