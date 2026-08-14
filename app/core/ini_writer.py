@@ -582,40 +582,27 @@ def _validate_simple_skips(
             assigned_groups[folded] = group
 
 
-def _build_simple_skip_blocks(
-    groups: list[Group],
-    fixed_group: FixedGroup,
-) -> list[list[str]]:
+def _build_simple_skip_blocks(groups: list[Group]) -> list[list[str]]:
     blocks: list[list[str]] = []
-    for member in fixed_group.members:
-        if not isinstance(member, SimpleSkipMember):
-            continue
-        blocks.append([
-            f"; ISWM BEGIN SIMPLE SKIP {member.section}",
-            f"[{member.section}]",
-            f"hash = {member.hash}",
-            "handling = skip",
-            f"; ISWM END SIMPLE SKIP {member.section}",
-        ])
     for group in groups:
         if not group.var or not group.var.startswith("$") or not group.stages:
             continue
         for member_index, member in enumerate(group.members):
             if not isinstance(member, SimpleSkipMember):
                 continue
-            selected_stages = [
+            skipped_stages = [
                 stage_index
                 for stage_index, stage in enumerate(group.stages)
-                if member_index in stage
+                if member_index not in stage
             ]
-            if not selected_stages:
+            if not skipped_stages:
                 continue
             block = [
                 f"; ISWM BEGIN SIMPLE SKIP {member.section}",
                 f"[{member.section}]",
                 f"hash = {member.hash}",
             ]
-            for branch_index, stage_index in enumerate(selected_stages):
+            for branch_index, stage_index in enumerate(skipped_stages):
                 keyword = "if" if branch_index == 0 else "elif"
                 block.append(f"{keyword} {group.var} == {stage_index}")
                 block.append("    handling = skip")
@@ -769,7 +756,7 @@ def render_full_ini(
     if not header_inserted:
         append_header()
 
-    for block in _build_simple_skip_blocks(groups, fixed_group):
+    for block in _build_simple_skip_blocks(groups):
         _append_with_single_blank(new_lines, block)
 
     # 5. 收尾：去掉文件末尾多余的空行（最多保留 1 个）

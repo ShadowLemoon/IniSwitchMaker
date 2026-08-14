@@ -8,6 +8,7 @@ from pathlib import Path
 from app.core import project
 from app.core.ini_parser import parse_ini
 from app.core.ini_writer import render_full_ini
+from app.core.preview import render_group_snippet
 from app.models import (
     DrawIndexedMember,
     FixedGroup,
@@ -87,7 +88,7 @@ class SimpleSkipTests(unittest.TestCase):
         self.assertFalse(any("用户切换条件块" in warning for warning in doc.warnings))
         self.assertEqual(doc.source_section_names, [])
 
-    def test_checked_stages_render_handling_skip(self) -> None:
+    def test_unchecked_stages_render_handling_skip(self) -> None:
         member = simple_skip("TextureOverrideSimpleSkipIB", "12345678")
         group = Group(
             name="IB",
@@ -108,9 +109,32 @@ class SimpleSkipTests(unittest.TestCase):
 
         self.assertIn("[TextureOverrideSimpleSkipIB]", text)
         self.assertIn("hash = 12345678", text)
-        self.assertIn("if $ib == 1\n    handling = skip", text)
-        self.assertIn("elif $ib == 2\n    handling = skip", text)
-        self.assertNotIn("if $ib == 0\n    handling = skip", text)
+        self.assertIn("if $ib == 0\n    handling = skip", text)
+        self.assertNotIn("$ib == 1\n    handling = skip", text)
+        self.assertNotIn("$ib == 2\n    handling = skip", text)
+
+    def test_group_preview_uses_unchecked_simple_skip_stages(self) -> None:
+        member = simple_skip("TextureOverrideSimpleSkipIB", "12345678")
+        group = Group("IB", "VK_UP", "$ib", [member], [[], [0]])
+
+        preview = render_group_snippet(group)
+
+        self.assertIn("if $ib == 0\n    handling = skip", preview)
+        self.assertNotIn("$ib == 1\n    handling = skip", preview)
+
+    def test_all_checked_stages_do_not_render_simple_skip_section(self) -> None:
+        member = simple_skip("TextureOverrideSimpleSkipIB", "12345678")
+        group = Group("IB", "VK_UP", "$ib", [member], [[0], [0]])
+
+        full_text = render_full_ini(
+            self._doc(["[TextureOverrideBody]", "hash = abcdef12"]),
+            [group],
+            simple_skips=[member],
+        )
+        preview = render_group_snippet(group)
+
+        self.assertNotIn("[TextureOverrideSimpleSkipIB]", full_text)
+        self.assertNotIn("[TextureOverrideSimpleSkipIB]", preview)
 
     def test_mixed_group_renders_drawindexed_and_simple_skip(self) -> None:
         draw = DrawIndexedMember(
@@ -149,7 +173,8 @@ class SimpleSkipTests(unittest.TestCase):
         self.assertIn("; --- 切换组 Mix ---", normalized)
         self.assertIn("    drawindexed = 1, 2, 3", normalized)
         self.assertIn("[TextureOverrideSimpleSkipIB]", normalized)
-        self.assertIn("if $mix == 1\n    handling = skip", normalized)
+        self.assertIn("if $mix == 0\n    handling = skip", normalized)
+        self.assertNotIn("if $mix == 1\n    handling = skip", normalized)
 
     def test_saved_simple_skip_does_not_change_parts_fingerprint(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -180,7 +205,7 @@ class SimpleSkipTests(unittest.TestCase):
 
     def test_second_render_replaces_managed_simple_skip_block(self) -> None:
         member = simple_skip("TextureOverrideSimpleSkipIB", "12345678")
-        group = Group("IB", "VK_UP", "$ib", [member], [[0]])
+        group = Group("IB", "VK_UP", "$ib", [member], [[]])
         first = render_full_ini(
             self._doc(["[TextureOverrideBody]", "hash = abcdef12"]),
             [group],
@@ -249,7 +274,7 @@ class SimpleSkipTests(unittest.TestCase):
     "name": "IB",
     "var": "$ib",
     "key": "VK_UP",
-    "stages": [[0]],
+    "stages": [[]],
     "members": [{
       "kind": "simple_skip",
       "section": "TextureOverrideSimpleSkipIB",
@@ -290,7 +315,7 @@ class SimpleSkipTests(unittest.TestCase):
     "name": "IB",
     "var": "$ib",
     "key": "VK_UP",
-    "stages": [[0]],
+    "stages": [[]],
     "members": [{
       "kind": "simple_skip",
       "section": "TextureOverrideAssignedSkipIB",
@@ -447,7 +472,7 @@ class SimpleSkipTests(unittest.TestCase):
         self.assertEqual(game, "auto")
         self.assertEqual(fingerprint, "fingerprint")
 
-    def test_fixed_simple_skip_renders_unconditional_handling_skip(self) -> None:
+    def test_fixed_simple_skip_does_not_render_skip_section(self) -> None:
         member = simple_skip("TextureOverrideAlwaysSkipIB", "12345678")
         text = render_full_ini(
             self._doc(["[TextureOverrideBody]", "hash = abcdef12"]),
@@ -456,13 +481,9 @@ class SimpleSkipTests(unittest.TestCase):
             fixed_group=FixedGroup([member]),
         )
 
-        block = text.split("; ISWM BEGIN SIMPLE SKIP TextureOverrideAlwaysSkipIB", 1)[1]
-        block = block.split("; ISWM END SIMPLE SKIP TextureOverrideAlwaysSkipIB", 1)[0]
-        self.assertIn("[TextureOverrideAlwaysSkipIB]", block)
-        self.assertIn("hash = 12345678", block)
-        self.assertIn("handling = skip", block)
-        self.assertNotIn("if $", block)
-        self.assertNotIn("endif", block)
+        self.assertNotIn("[TextureOverrideAlwaysSkipIB]", text)
+        self.assertNotIn("; ISWM BEGIN SIMPLE SKIP TextureOverrideAlwaysSkipIB", text)
+        self.assertNotIn("handling = skip", text)
 
     def test_simple_skip_cannot_be_fixed_and_group_managed(self) -> None:
         member = simple_skip("TextureOverrideSimpleSkipIB", "12345678")

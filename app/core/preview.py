@@ -41,21 +41,20 @@ def render_group_snippet(group: Group, group_index: int = 0) -> str:
     for sec, member_indices in sections.items():
         first_member = group.members[member_indices[0]]
         if isinstance(first_member, SimpleSkipMember):
-            out.append(f"[{first_member.section}]")
-            out.append(f"hash = {first_member.hash}")
-            selected_stages = [
+            skipped_stages = [
                 stage_idx
                 for stage_idx, stage in enumerate(group.stages)
-                if any(mi in stage for mi in member_indices)
+                if not any(mi in stage for mi in member_indices)
             ]
-            for branch_idx, stage_idx in enumerate(selected_stages):
+            if not skipped_stages:
+                continue
+            out.append(f"[{first_member.section}]")
+            out.append(f"hash = {first_member.hash}")
+            for branch_idx, stage_idx in enumerate(skipped_stages):
                 keyword = "if" if branch_idx == 0 else "elif"
                 out.append(f"{keyword} {group.var} == {stage_idx}")
                 out.append("    handling = skip")
-            if selected_stages:
-                out.append("endif")
-            else:
-                out.append("; 尚未在任何档位勾选 handling = skip")
+            out.append("endif")
             out.append("")
             continue
 

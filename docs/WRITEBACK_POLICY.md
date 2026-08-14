@@ -37,7 +37,8 @@
 - 常显成员通过 PartsPool 右键 Fluent 菜单加入/移出。
 - 常显成员在 UI 中置灰、显示 `✓`、禁止拖入切换组。
 - 常显成员不在中栏作为一个真实分组显示。
-- 回写时，`FixedGroup` 中的普通成员按 `drawindexed` 平铺输出；简单跳过成员生成各自独立的无条件 `handling = skip` Section。
+- 回写时，`FixedGroup` 中的普通成员按 `drawindexed` 平铺输出；常显简单跳过成员表示始终不跳过，因此不生成对应的 `handling = skip` Section。
+- 切换组中的简单跳过成员沿用矩阵“勾选即显示”的语义：只在未勾选该成员的档位生成条件式 `handling = skip`；所有档位均勾选时不生成对应 Section。
 
 ## 3. ISWM 托管区边界
 
@@ -91,7 +92,8 @@
 - 原始 `drawindexed` 行和紧贴它上一行的部位注释会从原位置移除。
 - 所有 drawindexed 从解析后的 `DrawCall.raw_args` 重新输出。
 - 输出缩进统一为 4 个空格，不使用 tab。
-- 未接管和常显成员直接平铺输出。
+- 未接管和常显的普通 `drawindexed` 成员直接平铺输出。
+- 切换组中的简单跳过成员只在未勾选档位输出 `handling = skip`；常显简单跳过成员不输出跳过块。
 - 切换组成员按 `if $var == n / elif / endif` 输出。
 
 ## 7. 外部已有切换逻辑处理
