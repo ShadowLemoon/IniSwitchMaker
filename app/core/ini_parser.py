@@ -153,6 +153,7 @@ def parse_ini(path: str | Path) -> IniDocument:
                     section=current_section,
                     condition=None,
                     key=None,
+                    back=None,
                     type_=None,
                     var=None,
                     values=[],
@@ -207,6 +208,8 @@ def parse_ini(path: str | Path) -> IniDocument:
                     current_kb.condition = v
                 elif k == "key":
                     current_kb.key = v
+                elif k == "back":
+                    current_kb.back = v
                 elif k == "type":
                     current_kb.type_ = v
                 elif k.startswith("$"):

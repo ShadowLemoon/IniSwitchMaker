@@ -233,6 +233,7 @@ def apply_migration(
                 var=group.var,
                 members=migrated_members,
                 stages=migrated_stages,
+                back=group.back,
             )
         )
 

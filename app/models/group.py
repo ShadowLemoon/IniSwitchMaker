@@ -80,3 +80,6 @@ class Group:
 
     stages: list[list[int]] = field(default_factory=list)
     """档位矩阵。stages[档位N] = members 中索引的列表。档 0 通常为空。"""
+
+    back: str = ""
+    """可选的反向循环按键，例如 "VK_LEFT"；为空时不生成 back 行。"""

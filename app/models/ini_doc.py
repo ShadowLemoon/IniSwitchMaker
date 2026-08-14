@@ -60,6 +60,9 @@ class KeyBinding:
     key: str | None
     """key 行的按键名，如 "VK_RIGHT"；缺省时为 None。"""
 
+    back: str | None
+    """back 行的反向循环按键名；缺省时为 None。"""
+
     type_: str | None
     """type 行原文，如 "cycle"；缺省时为 None。"""
 

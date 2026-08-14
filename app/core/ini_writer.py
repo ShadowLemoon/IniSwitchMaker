@@ -50,6 +50,45 @@ def _safe_var_name(s: str, fallback: str = "Group") -> str:
     return name or fallback
 
 
+def group_key_section_name(group: Group, index: int) -> str:
+    """返回切换组实际落盘的 Key Section 名。"""
+    safe_name = _safe_var_name(group.name, fallback=f"Group{index}")
+    return f"Key{safe_name}"
+
+
+def group_generates_key_section(group: Group) -> bool:
+    """是否满足写回 Key Section 的条件。"""
+    return bool(
+        group.var
+        and group.var.startswith("$")
+        and group.key
+        and group.stages
+    )
+
+
+def group_key_section_conflicts(
+    groups: list[Group],
+    existing_section_names: list[str] | tuple[str, ...] = (),
+) -> dict[int, str]:
+    """返回实际会生成且与其他组或原 INI Section 重名的组索引及节名。"""
+    generated = {
+        index: group_key_section_name(group, index)
+        for index, group in enumerate(groups)
+        if group_generates_key_section(group)
+    }
+    by_folded_name: dict[str, list[int]] = {}
+    for index, name in generated.items():
+        by_folded_name.setdefault(name.casefold(), []).append(index)
+
+    existing = {name.casefold() for name in existing_section_names if name}
+    conflicts: dict[int, str] = {}
+    for folded, indexes in by_folded_name.items():
+        if len(indexes) > 1 or folded in existing:
+            for index in indexes:
+                conflicts[index] = generated[index]
+    return conflicts
+
+
 def _strip_iswm_ranges(raw_lines: list[str]) -> list[str]:
     """删除上次由本工具生成的 ISWM 标记区间。
 
@@ -384,15 +423,18 @@ def _build_header_block(
     out.append("")
 
     for idx, group in enumerate(groups):
-        if not group.var or not group.var.startswith("$") or not group.key or not group.stages:
+        if not group_generates_key_section(group):
             continue
-        safe_name = _safe_var_name(group.name, fallback=f"Group{idx}")
-        block_name = f"Key{safe_name}"
+        block_name = group_key_section_name(group, idx)
         cycle_values = ",".join(str(i) for i in range(len(group.stages)))
         out.extend([
             f"[{block_name}]",
             "condition = $active == 1",
             f"key = {group.key}",
+        ])
+        if group.back.strip():
+            out.append(f"back = {group.back.strip()}")
+        out.extend([
             "type = cycle",
             f"{group.var} = {cycle_values}",
             "",
@@ -625,6 +667,19 @@ def render_full_ini(
             )
 
     # 2. 扫描原文件现状：只用于去重，不搬运/删除原有 Constants/Present/Key。
+    section_conflicts = group_key_section_conflicts(
+        groups,
+        tuple(name for name, _start, _end in ranges if name),
+    )
+    if section_conflicts:
+        joined = ", ".join(
+            f"[{name}]" for name in sorted(set(section_conflicts.values()), key=str.casefold)
+        )
+        raise ValueError(
+            f"切换组生成的 Key Section 重复：{joined}。"
+            "请修改界面中标红的分组名后再保存。"
+        )
+
     existing_vars = _collect_existing_constant_vars(raw_lines, ranges)
     conflicting_group_vars = sorted({
         group.var for group in groups

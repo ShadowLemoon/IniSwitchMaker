@@ -77,6 +77,7 @@ def _group_to_dict(g: Group) -> dict:
         "name": g.name,
         "var": g.var,
         "key": g.key,
+        "back": g.back,
         "stages": list(g.stages),
         "members": [_member_to_dict(m) for m in g.members],
     }
@@ -119,6 +120,7 @@ def _dict_to_group(d: dict) -> Group:
         key=d.get("key", ""),
         stages=[list(stage) for stage in d.get("stages", [])],
         members=members,
+        back=d.get("back", ""),
     )
 
 

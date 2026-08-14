@@ -63,6 +63,9 @@
 - 保存时只扫描原文件所有 `[Constants]`，用于避免重复声明变量。
 - 如果原 `[Constants]` 里已定义和切换组相同的变量，例如 `$switch1`，保存会失败并提示用户改变量名，避免覆盖原 ini 逻辑。
 - 如果原文件已有 `$active` 相关逻辑，就不再在 `HEADER` 里生成 `global $active` 和 `[Present] post $active = 0`。
+- 每个有效切换组生成 `[Key<规范化组名>]`；中文等非 ASCII 字符按 writer 现有规则规范化，例如“分组 3”生成 `[Key3]`。
+- 可选 `back` 按键写在 `key = ...` 的下一行；为空时不生成 `back` 行。
+- 只对实际会生成 Key Section 的组检查节名冲突；规范化后组间重名或与原 ini 已有 Section 重名时，界面标红并阻止保存。
 
 ## 5. `$active = 1` 策略
 

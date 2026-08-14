@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QListWidgetItem,
@@ -22,6 +23,7 @@ from qfluentwidgets import (
     StrongBodyLabel,
 )
 
+from app.core.ini_writer import group_key_section_conflicts
 from app.i18n.core import _
 from app.i18n.retranslatable import RetranslatableMixin
 from app.models import Group
@@ -99,7 +101,12 @@ class GroupList(QWidget, RetranslatableMixin):
 
     # ------ 行为 ------
     def _on_new(self) -> None:
-        used_keys = {g.key for g in self._state.groups() if g.key}
+        used_keys = {
+            key
+            for group in self._state.groups()
+            for key in (group.key, group.back)
+            if key
+        }
         used_vars = {g.var for g in self._state.groups() if g.var}
         # 把 ini 自身已有的 [Key*] 节也算占用
         doc = self._state.document()
@@ -107,6 +114,8 @@ class GroupList(QWidget, RetranslatableMixin):
             for kb in doc.key_bindings:
                 if kb.key:
                     used_keys.add(kb.key)
+                if kb.back:
+                    used_keys.add(kb.back)
                 if kb.var:
                     used_vars.add(kb.var)
         # 变量名：从 $switch1 起向上找未占用
@@ -128,7 +137,7 @@ class GroupList(QWidget, RetranslatableMixin):
         self._state.set_current_group(row)
 
         menu = RoundMenu(parent=self.list)
-        act_edit = Action(FluentIcon.EDIT, _("编辑（组名/变量/按键）"))
+        act_edit = Action(FluentIcon.EDIT, _("编辑（组名/变量/按键/back）"))
         act_edit.triggered.connect(self._edit_current_group)
         act_delete = Action(FluentIcon.DELETE, _("删除"))
         act_delete.triggered.connect(self._on_delete)
@@ -143,10 +152,10 @@ class GroupList(QWidget, RetranslatableMixin):
         if not (0 <= cur < len(groups)):
             return
         g = groups[cur]
-        dlg = GroupEditDialog(self.window(), g.name, g.var, g.key)
+        dlg = GroupEditDialog(self.window(), g.name, g.var, g.key, g.back)
         if not dlg.exec():
             return
-        name, var, key = dlg.values()
+        name, var, key, back = dlg.values()
         if not name:
             name = g.name
         if var and not var.startswith("$"):
@@ -158,6 +167,7 @@ class GroupList(QWidget, RetranslatableMixin):
         g.name = name
         g.var = var
         g.key = key
+        g.back = back
         self._state.notify_group_mutated()
 
     def _on_delete(self) -> None:
@@ -201,13 +211,36 @@ class GroupList(QWidget, RetranslatableMixin):
     def _refresh(self) -> None:
         self.list.blockSignals(True)
         self.list.clear()
-        for g in self._state.groups():
-            stage_n = len(g.stages)
-            member_n = len(g.members)
-            text = _("{name} · {key} · {var} · {n} 档 · {m} 成员").format(
-                name=g.name, key=g.key, var=g.var, n=stage_n, m=member_n
+        groups = self._state.groups()
+        doc = self._state.document()
+        conflicts = group_key_section_conflicts(
+            groups,
+            tuple(doc.source_section_names) if doc is not None else (),
+        )
+        for index, group in enumerate(groups):
+            stage_n = len(group.stages)
+            member_n = len(group.members)
+            back_text = (
+                _(" · back {back}").format(back=group.back)
+                if group.back else ""
             )
-            self.list.addItem(QListWidgetItem(text))
+            text = _("{name} · {key}{back} · {var} · {n} 档 · {m} 成员").format(
+                name=group.name,
+                key=group.key,
+                back=back_text,
+                var=group.var,
+                n=stage_n,
+                m=member_n,
+            )
+            item = QListWidgetItem(text)
+            conflict_name = conflicts.get(index)
+            if conflict_name is not None:
+                warning = _("将生成重复 Section：[{section}]").format(
+                    section=conflict_name
+                )
+                item.setForeground(QColor("#e81123"))
+                item.setToolTip(warning)
+            self.list.addItem(item)
         self.list.blockSignals(False)
         self._refresh_selection(self._state.current_index())
 

@@ -5,10 +5,11 @@
 """
 from __future__ import annotations
 
+from app.core.ini_writer import group_key_section_name
 from app.models import DrawIndexedMember, Group, SimpleSkipMember
 
 
-def render_group_snippet(group: Group) -> str:
+def render_group_snippet(group: Group, group_index: int = 0) -> str:
     """渲染一个切换组的预览片段：[KeyXxx] + 各 TextureOverride 中的 if/elif/endif 块。"""
     if not group.var or not group.var.startswith("$"):
         return "; 请先设置变量名（必须以 $ 开头）"
@@ -23,9 +24,11 @@ def render_group_snippet(group: Group) -> str:
     cycle_values = ",".join(str(i) for i in range(stage_count))
 
     out: list[str] = []
-    out.append(f"[Key{_camel(group.name) or 'Switch'}]")
+    out.append(f"[{group_key_section_name(group, group_index)}]")
     out.append("condition = $active == 1")
     out.append(f"key = {group.key}")
+    if group.back.strip():
+        out.append(f"back = {group.back.strip()}")
     out.append("type = cycle")
     out.append(f"{group.var} = {cycle_values}")
     out.append("")
@@ -71,18 +74,3 @@ def render_group_snippet(group: Group) -> str:
         out.append("")
 
     return "\n".join(out)
-
-
-def _camel(s: str) -> str:
-    """简单驼峰化，用于变量节名。"""
-    parts = [p for p in s.replace("-", " ").replace("_", " ").split() if p]
-    if not parts:
-        return ""
-    # ASCII 才驼峰，中文照搬
-    out = []
-    for p in parts:
-        if p.isascii():
-            out.append(p.capitalize())
-        else:
-            out.append(p)
-    return "".join(out)

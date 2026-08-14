@@ -82,7 +82,9 @@ class PreviewPanel(QWidget, RetranslatableMixin):
         if g is None:
             self.edit.setPlainText(_("; 尚未选择切换组"))
             return
-        self.edit.setPlainText(render_group_snippet(g))
+        self.edit.setPlainText(
+            render_group_snippet(g, self._state.current_index())
+        )
 
     def _refresh_full_file(self) -> None:
         doc = self._state.document()
