@@ -12,7 +12,6 @@ from qfluentwidgets import (
     Action,
     CaptionLabel,
     FluentIcon,
-    InfoBar,
     InfoBarPosition,
     ListWidget,
     MessageBox,
@@ -33,6 +32,7 @@ from app.models import (
     IniDocument,
     SimpleSkipMember,
 )
+from app.ui.info_bar import InfoBar
 from app.ui.simple_skip_dialog import SimpleSkipEditDialog
 from app.ui.state import AppState
 
@@ -361,15 +361,12 @@ class PartsPool(QWidget, RetranslatableMixin):
         menu.exec(section_list.viewport().mapToGlobal(pos), ani=True)
 
     def _on_document_changed(self, doc: IniDocument | None) -> None:
-        for section_list in self._section_lists.values():
-            section_list.setParent(None)
-            section_list.deleteLater()
         self._section_lists.clear()
         while self._sections_layout.count() > 1:
             item = self._sections_layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
-                widget.setParent(None)
+                widget.hide()
                 widget.deleteLater()
 
         self.btn_add_skip.setEnabled(doc is not None)

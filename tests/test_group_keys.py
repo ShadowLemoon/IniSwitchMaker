@@ -20,8 +20,9 @@ from app.core.ini_writer import (
 )
 from app.core.migrator import apply_migration, member_key
 from app.core.preview import render_group_snippet
-from app.models import DrawIndexedMember, FixedGroup, Group, IniDocument
+from app.models import DrawCall, DrawIndexedMember, FixedGroup, Group, IniDocument
 from app.ui.editor_page import EditorPage
+from app.ui.parts_pool import PartsPool
 from app.ui.state import AppState
 
 _APP = QApplication.instance() or QApplication([])
@@ -29,13 +30,14 @@ _APP = QApplication.instance() or QApplication([])
 
 def make_doc(
     raw_lines: list[str] | None = None,
+    sections: dict[str, list[DrawCall]] | None = None,
 ) -> IniDocument:
     return IniDocument(
         path=Path("sample.ini"),
         encoding="utf-8",
         line_ending="\n",
         raw_lines=list(raw_lines or []),
-        sections={},
+        sections=dict(sections or {}),
     )
 
 
@@ -258,6 +260,34 @@ class GroupKeyTests(unittest.TestCase):
                 state.document().source_sha256,
                 parse_ini(path).source_sha256,
             )
+
+    def test_document_refresh_does_not_promote_old_section_widgets(self) -> None:
+        sections = {
+            f"TextureOverrideBody{index}": [
+                DrawCall(
+                    section=f"TextureOverrideBody{index}",
+                    index_in_section=0,
+                    label=f"Body {index} (1)",
+                    raw_args="1, 0, 0",
+                    line_no=1,
+                    fixed=False,
+                )
+            ]
+            for index in range(4)
+        }
+        state = AppState()
+        pool = PartsPool(state)
+        pool.show()
+        state.set_document(make_doc(sections=sections))
+        _APP.processEvents()
+        old_widgets = list(pool._section_lists.values())
+
+        state.replace_document(make_doc(sections=sections))
+
+        top_levels = QApplication.topLevelWidgets()
+        self.assertTrue(all(widget.parent() is pool._sections_container for widget in old_widgets))
+        self.assertTrue(all(widget not in top_levels for widget in old_widgets))
+        self.assertTrue(all(not widget.isWindow() for widget in old_widgets))
 
 
 if __name__ == "__main__":

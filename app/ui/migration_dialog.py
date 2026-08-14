@@ -7,7 +7,6 @@ from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
     ComboBox,
-    InfoBar,
     InfoBarPosition,
     MessageBoxBase,
     ScrollArea,
@@ -18,6 +17,7 @@ from app.core.migrator import MemberKey, MigrationChange, member_key
 from app.i18n.core import _
 from app.i18n.retranslatable import RetranslatableMixin
 from app.models import DrawIndexedMember
+from app.ui.info_bar import InfoBar
 
 
 class MigrationMappingDialog(MessageBoxBase, RetranslatableMixin):

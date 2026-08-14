@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
 from qfluentwidgets import (
     CaptionLabel,
     FluentIcon,
-    InfoBar,
     InfoBarPosition,
     MessageBoxBase,
     PushButton,
@@ -26,6 +25,7 @@ from qfluentwidgets import (
 from app.core.project import ProjectEntry, delete_project_file, list_projects
 from app.i18n.core import _
 from app.i18n.retranslatable import RetranslatableMixin
+from app.ui.info_bar import InfoBar
 
 
 class ProjectHistoryDialog(MessageBoxBase, RetranslatableMixin):

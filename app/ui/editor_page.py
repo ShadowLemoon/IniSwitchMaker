@@ -20,7 +20,6 @@ from qfluentwidgets import (
     CaptionLabel,
     ComboBox,
     FluentIcon,
-    InfoBar,
     InfoBarPosition,
     MessageBox,
     PrimaryPushButton,
@@ -44,6 +43,7 @@ from app.i18n.core import _
 from app.i18n.retranslatable import RetranslatableMixin
 from app.ui.group_list import GroupList
 from app.ui.group_meta_bar import GroupMetaBar
+from app.ui.info_bar import InfoBar
 from app.ui.migration_dialog import MigrationMappingDialog
 from app.ui.parts_pool import PartsPool
 from app.ui.preview_panel import PreviewPanel

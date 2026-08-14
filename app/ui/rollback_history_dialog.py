@@ -11,7 +11,6 @@ from PySide6.QtWidgets import (
 )
 from qfluentwidgets import (
     CaptionLabel,
-    InfoBar,
     InfoBarPosition,
     MessageBoxBase,
     SubtitleLabel,
@@ -21,6 +20,7 @@ from qfluentwidgets import (
 from app.core.rollback import RollbackEntry, list_rollback_points
 from app.i18n.core import _
 from app.i18n.retranslatable import RetranslatableMixin
+from app.ui.info_bar import InfoBar
 
 
 _REASON_LABELS = {
