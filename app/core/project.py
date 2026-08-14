@@ -18,7 +18,13 @@ import json
 import os
 from pathlib import Path
 
-from app.models import DrawIndexedMember, Group, SimpleSkipMember, SwitchMember
+from app.models import (
+    DrawIndexedMember,
+    FixedGroup,
+    Group,
+    SimpleSkipMember,
+    SwitchMember,
+)
 
 FORMAT_VERSION = 2
 
@@ -121,7 +127,7 @@ def save_project(
     parts_fingerprint: str,
     groups: list[Group],
     game: str = "auto",
-    fixed_members: list[SwitchMember] | None = None,
+    fixed_group: FixedGroup | None = None,
     simple_skips: list[SimpleSkipMember] | None = None,
 ) -> Path:
     """atomic 写工程文件。"""
@@ -132,7 +138,10 @@ def save_project(
         "parts_fingerprint": parts_fingerprint,
         "saved_at": _dt.datetime.now().astimezone().isoformat(timespec="seconds"),
         "game": game,
-        "fixed_members": [_member_to_dict(m) for m in (fixed_members or [])],
+        "fixed_members": [
+            _member_to_dict(member)
+            for member in (fixed_group.members if fixed_group is not None else [])
+        ],
         "simple_skips": [_member_to_dict(m) for m in (simple_skips or [])],
         "groups": [_group_to_dict(g) for g in groups],
     }
@@ -151,12 +160,12 @@ def load_project(
     ini_path: Path,
 ) -> tuple[
     list[Group],
-    list[SwitchMember],
+    FixedGroup,
     list[SimpleSkipMember],
     str,
     str,
 ] | None:
-    """加载工程文件。返回 groups、fixed_members、simple_skips、game、fingerprint。"""
+    """加载工程文件。返回 groups、fixed_group、simple_skips、game、fingerprint。"""
     target = project_path_for(ini_path)
     if not target.exists():
         return None
@@ -179,11 +188,11 @@ def load_project(
     try:
         groups = [_dict_to_group(d) for d in groups_raw if isinstance(d, dict)]
         fixed_raw = data.get("fixed_members", [])
-        fixed_members = [
+        fixed_group = FixedGroup(members=[
             member
             for member in (_dict_to_member(m) for m in fixed_raw)
             if member is not None
-        ] if isinstance(fixed_raw, list) else []
+        ] if isinstance(fixed_raw, list) else [])
         simple_raw = data.get("simple_skips", [])
         simple_skips = [
             member
@@ -191,7 +200,7 @@ def load_project(
             if member is not None
         ] if isinstance(simple_raw, list) else []
         by_section = {member.section.casefold(): member for member in simple_skips}
-        for member in fixed_members:
+        for member in fixed_group.members:
             if isinstance(member, SimpleSkipMember):
                 by_section.setdefault(member.section.casefold(), member)
         for group in groups:
@@ -203,7 +212,7 @@ def load_project(
         return None
     game = str(data.get("game", "auto"))
     fp = str(data.get("parts_fingerprint", ""))
-    return groups, fixed_members, simple_skips, game, fp
+    return groups, fixed_group, simple_skips, game, fp
 
 
 @dataclasses.dataclass(frozen=True)

@@ -12,6 +12,7 @@ from app.core.migrator import (
 from app.models import (
     DrawCall,
     DrawIndexedMember,
+    FixedGroup,
     Group,
     IniDocument,
     SimpleSkipMember,
@@ -49,11 +50,11 @@ class MigratorTests(unittest.TestCase):
         group = Group("服装", "VK_UP", "$coat", [old], [[0]])
         prep = prepare_migration(make_doc([
             DrawCall(new.section, 0, new.label, new.raw_args, 1, False),
-        ]), [group], [])
+        ]), [group], FixedGroup())
 
         self.assertEqual(prep.changes, [])
         self.assertEqual(prep.unavailable, set())
-        result = apply_migration([group], [], prep.resolved)
+        result = apply_migration([group], FixedGroup(), prep.resolved)
         self.assertEqual(result.groups[0].members, [new])
         self.assertEqual(result.groups[0].stages, [[0]])
 
@@ -65,14 +66,14 @@ class MigratorTests(unittest.TestCase):
         prep = prepare_migration(make_doc([
             DrawCall(new_a.section, 0, new_a.label, new_a.raw_args, 1, False),
             DrawCall(old_b.section, 1, old_b.label, old_b.raw_args, 2, False),
-        ]), [group], [])
+        ]), [group], FixedGroup())
 
         self.assertEqual(len(prep.changes), 1)
         change = prep.changes[0]
         self.assertEqual(change.old_vertex_count, 351)
         self.assertEqual([c.vertex_count for c in change.candidates], [400])
         result = apply_migration(
-            [group], [],
+            [group], FixedGroup(),
             {
                 **prep.resolved,
                 member_key(old_a): new_a,
@@ -87,7 +88,7 @@ class MigratorTests(unittest.TestCase):
         old_c = member("Body", "C (3)", "3, 3, 0")
         group = Group("组", "VK_UP", "$v", [old_a, old_b, old_c], [[0, 2], [1, 2]])
         result = apply_migration(
-            [group], [], {member_key(old_a): old_a, member_key(old_c): old_c}
+            [group], FixedGroup(), {member_key(old_a): old_a, member_key(old_c): old_c}
         )
 
         self.assertEqual(result.groups[0].members, [old_a, old_c])
@@ -106,7 +107,7 @@ class MigratorTests(unittest.TestCase):
                 DrawCall(item.section, index, item.label, item.raw_args, index + 1, False)
                 for index, item in enumerate(candidates)
             ]),
-            [group], [],
+            [group], FixedGroup(),
         )
         self.assertEqual(
             [candidate.vertex_count for candidate in prep.changes[0].candidates],
@@ -117,13 +118,13 @@ class MigratorTests(unittest.TestCase):
         old = member("Body", "帽子 (100)", "1, 0, 0")
         new = member("Body", "帽子 (120)", "2, 0, 0")
         doc = make_doc([DrawCall(new.section, 0, new.label, new.raw_args, 1, False)])
-        prep = prepare_migration(doc, [], [old])
+        prep = prepare_migration(doc, [], FixedGroup([old]))
         self.assertEqual(len(prep.changes), 1)
 
-        kept = apply_migration([], [old], {member_key(old): new})
-        removed = apply_migration([], [old], {})
-        self.assertEqual(kept.fixed_members, [new])
-        self.assertEqual(removed.fixed_members, [])
+        kept = apply_migration([], FixedGroup([old]), {member_key(old): new})
+        removed = apply_migration([], FixedGroup([old]), {})
+        self.assertEqual(kept.fixed_group, FixedGroup([new]))
+        self.assertEqual(removed.fixed_group, FixedGroup())
 
     def test_exact_match_has_priority_over_signature_match(self) -> None:
         old_changed = member("Body", "护肩 (351)", "old, 0, 0")
@@ -132,7 +133,7 @@ class MigratorTests(unittest.TestCase):
         group = Group("组", "VK_UP", "$v", [old_changed, old_exact], [[0, 1]])
         prep = prepare_migration(
             make_doc([DrawCall(new.section, 0, new.label, new.raw_args, 1, False)]),
-            [group], [],
+            [group], FixedGroup(),
         )
         self.assertEqual(prep.resolved, {member_key(old_exact): new})
         self.assertIn(member_key(old_changed), prep.unavailable)
@@ -144,8 +145,8 @@ class MigratorTests(unittest.TestCase):
         )
         group = Group("组", "VK_UP", "$v", [old, skip], [[0, 1]])
 
-        prep = prepare_migration(make_doc([]), [group], [])
-        result = apply_migration([group], [], prep.resolved)
+        prep = prepare_migration(make_doc([]), [group], FixedGroup())
+        result = apply_migration([group], FixedGroup(), prep.resolved)
 
         self.assertEqual(result.groups[0].members, [skip])
         self.assertEqual(result.groups[0].stages, [[0]])
@@ -157,11 +158,11 @@ class MigratorTests(unittest.TestCase):
             section="TextureOverrideAlwaysSkipIB", hash="12345678"
         )
 
-        prep = prepare_migration(make_doc([]), [], [skip])
-        result = apply_migration([], [skip], prep.resolved)
+        prep = prepare_migration(make_doc([]), [], FixedGroup([skip]))
+        result = apply_migration([], FixedGroup([skip]), prep.resolved)
 
         self.assertEqual(prep.resolved, {})
-        self.assertEqual(result.fixed_members, [skip])
+        self.assertEqual(result.fixed_group, FixedGroup([skip]))
         self.assertEqual(result.kept_count, 1)
         self.assertEqual(result.removed_count, 0)
 
@@ -171,7 +172,7 @@ class MigratorTests(unittest.TestCase):
         group = Group("组", "VK_UP", "$v", [old], [[0]])
         prep = prepare_migration(
             make_doc([DrawCall(new.section, 0, new.label, new.raw_args, 1, False)]),
-            [group], [],
+            [group], FixedGroup(),
         )
         self.assertEqual(prep.changes, [])
         self.assertEqual(prep.unavailable, {member_key(old)})

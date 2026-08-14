@@ -92,7 +92,7 @@ class EditorPage(QWidget, RetranslatableMixin):
             save_project(
                 doc.path, doc.parts_fingerprint, self._state.groups(),
                 game=self._state.game().value,
-                fixed_members=self._state.fixed_members(),
+                fixed_group=self._state.fixed_group(),
                 simple_skips=self._state.simple_skips(),
             )
         except OSError:
@@ -292,7 +292,7 @@ class EditorPage(QWidget, RetranslatableMixin):
                 self._state.groups(),
                 self._state.game(),
                 simple_skips=self._state.simple_skips(),
-                fixed_members=self._state.fixed_members(),
+                fixed_group=self._state.fixed_group(),
             )
         except Exception as e:  # noqa: BLE001
             InfoBar.error(
@@ -386,7 +386,7 @@ class EditorPage(QWidget, RetranslatableMixin):
             and proj[4] == doc.parts_fingerprint
         )
         restored_groups = None
-        restored_fixed_members = None
+        restored_fixed_group = None
         restored_simple_skips = None
         restored_game = None
         migration_summary = None
@@ -394,7 +394,7 @@ class EditorPage(QWidget, RetranslatableMixin):
         if proj is not None:
             (
                 saved_groups,
-                saved_fixed_members,
+                saved_fixed_group,
                 saved_simple_skips,
                 saved_game,
                 _saved_fp,
@@ -403,16 +403,16 @@ class EditorPage(QWidget, RetranslatableMixin):
             restored_simple_skips = saved_simple_skips
             if project_matches:
                 restored_groups = saved_groups
-                restored_fixed_members = saved_fixed_members
+                restored_fixed_group = saved_fixed_group
             else:
                 preparation = prepare_migration(
-                    doc, saved_groups, saved_fixed_members
+                    doc, saved_groups, saved_fixed_group
                 )
                 resolved = dict(preparation.resolved)
                 if preparation.changes:
                     mapping_dialog = MigrationMappingDialog(
                         preparation.changes,
-                        unavailable_count=len(preparation.unavailable),
+                        unavailable=preparation.unavailable,
                         parent=self.window(),
                     )
                     if not mapping_dialog.exec():
@@ -422,10 +422,10 @@ class EditorPage(QWidget, RetranslatableMixin):
                             resolved[old_key] = target
 
                 migration = apply_migration(
-                    saved_groups, saved_fixed_members, resolved
+                    saved_groups, saved_fixed_group, resolved
                 )
                 restored_groups = migration.groups
-                restored_fixed_members = migration.fixed_members
+                restored_fixed_group = migration.fixed_group
                 migration_summary = (
                     migration.kept_count,
                     migration.removed_count,
@@ -462,12 +462,14 @@ class EditorPage(QWidget, RetranslatableMixin):
 
         if (
             restored_groups is not None
-            and restored_fixed_members is not None
+            and restored_fixed_group is not None
             and restored_simple_skips is not None
         ):
-            self._state.set_simple_skips(restored_simple_skips)
-            self._state.set_groups(restored_groups)
-            self._state.set_fixed_members(restored_fixed_members)
+            self._state.restore_project_configuration(
+                restored_groups,
+                restored_fixed_group,
+                restored_simple_skips,
+            )
             try:
                 gk = GameKind(restored_game)
             except (TypeError, ValueError):

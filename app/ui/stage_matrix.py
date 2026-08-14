@@ -87,42 +87,6 @@ class _StageMatrixDelegate(TableItemDelegate):
         return super().paint(painter, option, index)
 
 
-def _sort_members(group, doc) -> None:
-    """把 group.members 按 (doc.sections 中节出现顺序, 节内 drawcall 出现顺序) 重排，
-    并同步修正 group.stages 里的索引。
-
-    没有 doc（state 中未加载）时不动。
-    """
-    if doc is None or not group.members:
-        return
-    # 节顺序
-    section_order = {name: idx for idx, name in enumerate(doc.sections.keys())}
-    # 节内 drawcall 顺序（按 raw_args 匹配）
-    in_section_order: dict[tuple[str, str], int] = {}
-    for sec, calls in doc.sections.items():
-        for i, c in enumerate(calls):
-            in_section_order[(sec, c.raw_args or "")] = i
-
-    def key(m):
-        sec_idx = section_order.get(m.section, 9999)
-        if isinstance(m, SimpleSkipMember):
-            return (sec_idx, 9999)
-        ds_idx = in_section_order.get((m.section, m.raw_args), 9999)
-        return (sec_idx, ds_idx)
-
-    # 计算 old_idx -> new_idx 映射
-    indexed = list(enumerate(group.members))
-    sorted_indexed = sorted(indexed, key=lambda t: key(t[1]))
-    old_to_new = {old: new for new, (old, _m) in enumerate(sorted_indexed)}
-    # 重排 members
-    group.members = [m for _, m in sorted_indexed]
-    # 修正 stages
-    new_stages = []
-    for stage in group.stages:
-        new_stages.append([old_to_new[i] for i in stage if i in old_to_new])
-    group.stages = new_stages
-
-
 class StageMatrix(QWidget, RetranslatableMixin):
     def __init__(self, state: AppState, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -246,22 +210,13 @@ class StageMatrix(QWidget, RetranslatableMixin):
                 ),
                 None,
             )
-            if member is None or self._state.is_fixed_member(member):
+            if member is None:
                 ev.ignore()
                 return
-            if any(
-                isinstance(existing, SimpleSkipMember)
-                and existing.section.casefold() == section.casefold()
-                for existing in group.members
-            ):
+            if self._state.add_member_to_current_group(member):
                 ev.acceptProposedAction()
-                return
-            group.members.append(member)
-            if not group.stages:
-                group.stages.append([])
-            _sort_members(group, doc)
-            self._state.notify_group_mutated()
-            ev.acceptProposedAction()
+            else:
+                ev.ignore()
             return
 
         if not ev.mimeData().hasFormat(DRAWCALL_MIME):
@@ -284,25 +239,15 @@ class StageMatrix(QWidget, RetranslatableMixin):
             ev.ignore()
             return
 
-        # 去重：组内已经有这条
-        for m in group.members:
-            if (
-                isinstance(m, DrawIndexedMember)
-                and m.section == sec
-                and m.raw_args == raw_args
-                and m.label == label
-            ):
-                ev.acceptProposedAction()
-                return
-
-        group.members.append(DrawIndexedMember(
-            section=sec, label=label or dc.label or "", raw_args=raw_args,
-        ))
-        if not group.stages:
-            group.stages.append([])
-        _sort_members(group, doc)
-        self._state.notify_group_mutated()
-        ev.acceptProposedAction()
+        member = DrawIndexedMember(
+            section=sec,
+            label=label or dc.label or "",
+            raw_args=raw_args,
+        )
+        if self._state.add_member_to_current_group(member):
+            ev.acceptProposedAction()
+        else:
+            ev.ignore()
 
     # ---- 增删档位 / 删成员 ----
     def _on_add_stage(self) -> None:

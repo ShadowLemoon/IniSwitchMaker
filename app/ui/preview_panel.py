@@ -95,6 +95,6 @@ class PreviewPanel(QWidget, RetranslatableMixin):
                 self._state.groups(),
                 self._state.game(),
                 simple_skips=self._state.simple_skips(),
-                fixed_members=self._state.fixed_members(),
+                fixed_group=self._state.fixed_group(),
             )
         )

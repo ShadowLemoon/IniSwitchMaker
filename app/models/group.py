@@ -39,6 +39,29 @@ class SimpleSkipMember:
 type SwitchMember = DrawIndexedMember | SimpleSkipMember
 
 
+def same_member(left: SwitchMember, right: SwitchMember) -> bool:
+    """判断两个成员是否表示同一业务成员。"""
+    if isinstance(left, DrawIndexedMember) and isinstance(right, DrawIndexedMember):
+        return (
+            left.section == right.section
+            and left.label == right.label
+            and left.raw_args == right.raw_args
+        )
+    if isinstance(left, SimpleSkipMember) and isinstance(right, SimpleSkipMember):
+        return (
+            left.section.casefold() == right.section.casefold()
+            and left.hash == right.hash
+        )
+    return False
+
+
+@dataclass
+class FixedGroup:
+    """常显成员组；不生成变量、按键或档位。"""
+
+    members: list[SwitchMember] = field(default_factory=list)
+
+
 @dataclass
 class Group:
     """一个切换组：一个变量、一个按键、若干成员、若干档位。"""

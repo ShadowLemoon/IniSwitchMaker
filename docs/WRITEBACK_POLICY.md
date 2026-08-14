@@ -18,18 +18,19 @@
   - 注释名字和括号顶点数相同、仅 `raw_args` 变化时自动更新；
   - 注释名字相同但顶点数变化时，逐项列出新顶点数候选，由用户选择迁移或移除；
   - 未选择、名字变化、标签无法解析、section 改名/移动或候选歧义时移除成员。
-- 组成员被移除后，`stages` 过滤被删索引并重排剩余索引；`fixed_members` 使用相同迁移规则。
+- 组成员被移除后，`stages` 过滤被删索引并重排剩余索引；`FixedGroup.members` 中的普通成员使用相同迁移规则，简单跳过成员原样保留。
 - 新 ini 多出的部位不自动加入旧组。
 - 顶点数映射弹窗关闭时，本次打开终止；加载流程不得覆盖原旧工程文件。
 - 迁移完成后才以新 `parts_fingerprint` 和新成员引用保存工程。
 
 ## 2. 常显成员
 
-- `fixed_members` 表示“常显成员”。
+- 内存中由独立的 `FixedGroup` 聚合对象表示“常显成员”；它不是普通切换组，也不对应真实 INI Section。
+- 工程 JSON 为兼容继续使用 `fixed_members` 键，加载后包装为 `FixedGroup`。
 - 常显成员通过 PartsPool 右键 Fluent 菜单加入/移出。
 - 常显成员在 UI 中置灰、显示 `✓`、禁止拖入切换组。
 - 常显成员不在中栏作为一个真实分组显示。
-- 回写时常显成员按普通 `drawindexed` 平铺输出，语义是始终显示。
+- 回写时，`FixedGroup` 中的普通成员按 `drawindexed` 平铺输出；简单跳过成员生成各自独立的无条件 `handling = skip` Section。
 
 ## 3. ISWM 托管区边界
 
@@ -114,7 +115,7 @@
 
 - `app/core/ini_parser.py`：解析 section、drawindexed、变量、KeyBinding、切换逻辑警告、parts_fingerprint。
 - `app/core/ini_writer.py`：ISWM HEADER/SECTION 删除与重建、变量冲突检查、空 if 清理、完整文件回写。
-- `app/core/project.py`：工程文件保存/恢复、parts_fingerprint 匹配、fixed_members。
+- `app/core/project.py`：工程文件保存/恢复、parts_fingerprint 匹配、运行时 `FixedGroup` 与 JSON `fixed_members` 兼容。
 - `app/core/migrator.py`：自动迁移候选、顶点数变化项、成员移除和档位索引重排。
 - `app/core/rollback.py`：保存前/恢复前回滚点创建、列表枚举和原子恢复。
 - `app/core/game_template.py`：各游戏 `$active = 1` 目标节规则。

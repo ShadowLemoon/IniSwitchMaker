@@ -9,11 +9,12 @@ from PySide6.QtCore import QObject, Signal
 from app.core.game_template import GameKind
 from app.models import (
     SIMPLE_SKIP_SECTION_PREFIX,
-    DrawIndexedMember,
+    FixedGroup,
     Group,
     IniDocument,
     SimpleSkipMember,
     SwitchMember,
+    same_member,
 )
 
 
@@ -33,7 +34,7 @@ class AppState(QObject):
         super().__init__()
         self._doc: IniDocument | None = None
         self._groups: list[Group] = []
-        self._fixed_members: list[SwitchMember] = []
+        self._fixed_group = FixedGroup()
         self._simple_skips: list[SimpleSkipMember] = []
         self._current: int = -1
         self._game: GameKind = GameKind.AUTO
@@ -46,7 +47,7 @@ class AppState(QObject):
         self._doc = doc
         # 切换 ini 时清空组、常显成员和简单跳过项
         self._groups = []
-        self._fixed_members = []
+        self._fixed_group = FixedGroup()
         self._simple_skips = []
         self._current = -1
         self.document_changed.emit(doc)
@@ -72,6 +73,20 @@ class AppState(QObject):
             self._current = 0
         else:
             self._current = -1
+        self.groups_changed.emit()
+        self.current_group_changed.emit(self._current)
+
+    def restore_project_configuration(
+        self,
+        groups: list[Group],
+        fixed_group: FixedGroup,
+        simple_skips: list[SimpleSkipMember],
+    ) -> None:
+        """原子恢复工程配置，只发布一次完整状态。"""
+        self._groups = list(groups)
+        self._fixed_group = fixed_group
+        self._simple_skips = list(simple_skips)
+        self._current = 0 if self._groups else -1
         self.groups_changed.emit()
         self.current_group_changed.emit(self._current)
 
@@ -118,42 +133,85 @@ class AppState(QObject):
         """成员/档位/属性变化后由外部调用，触发 UI 刷新。"""
         self.groups_changed.emit()
 
-    # ---- 常显成员 ----
-    @staticmethod
-    def _same_member(left: SwitchMember, right: SwitchMember) -> bool:
-        if isinstance(left, DrawIndexedMember) and isinstance(right, DrawIndexedMember):
-            return (
-                left.section == right.section
-                and left.label == right.label
-                and left.raw_args == right.raw_args
-            )
-        if isinstance(left, SimpleSkipMember) and isinstance(right, SimpleSkipMember):
-            return (
-                left.section.casefold() == right.section.casefold()
-                and left.hash == right.hash
-            )
-        return False
+    def _sort_group_members(self, group: Group) -> None:
+        if self._doc is None or not group.members:
+            return
+        section_order = {
+            name: index for index, name in enumerate(self._doc.sections.keys())
+        }
+        draw_order = {
+            (section, call.raw_args or ""): index
+            for section, calls in self._doc.sections.items()
+            for index, call in enumerate(calls)
+        }
 
-    def fixed_members(self) -> list[SwitchMember]:
-        return self._fixed_members
+        def key(member: SwitchMember) -> tuple[int, int]:
+            section_index = section_order.get(member.section, 9999)
+            if isinstance(member, SimpleSkipMember):
+                return section_index, 9999
+            return section_index, draw_order.get(
+                (member.section, member.raw_args), 9999
+            )
 
-    def set_fixed_members(self, members: list[SwitchMember]) -> None:
-        self._fixed_members = list(members)
+        indexed = list(enumerate(group.members))
+        sorted_indexed = sorted(indexed, key=lambda item: key(item[1]))
+        old_to_new = {
+            old_index: new_index
+            for new_index, (old_index, _member) in enumerate(sorted_indexed)
+        }
+        group.members = [member for _old_index, member in sorted_indexed]
+        group.stages = [
+            [old_to_new[index] for index in stage if index in old_to_new]
+            for stage in group.stages
+        ]
+
+    # ---- 成员归属 ----
+    def fixed_group(self) -> FixedGroup:
+        return self._fixed_group
+
+    def set_fixed_group(self, group: FixedGroup) -> None:
+        self._fixed_group = group
         self.groups_changed.emit()
+
+    def member_owner(self, member: SwitchMember) -> Group | FixedGroup | None:
+        for group in self._groups:
+            if any(same_member(existing, member) for existing in group.members):
+                return group
+        if any(
+            same_member(existing, member)
+            for existing in self._fixed_group.members
+        ):
+            return self._fixed_group
+        return None
 
     def is_fixed_member(self, member: SwitchMember) -> bool:
-        return any(self._same_member(existing, member) for existing in self._fixed_members)
+        return any(
+            same_member(existing, member)
+            for existing in self._fixed_group.members
+        )
 
-    def toggle_fixed_member(self, member: SwitchMember) -> None:
-        for i, existing in enumerate(self._fixed_members):
-            if self._same_member(existing, member):
-                del self._fixed_members[i]
+    def toggle_fixed_member(self, member: SwitchMember) -> bool:
+        for index, existing in enumerate(self._fixed_group.members):
+            if same_member(existing, member):
+                del self._fixed_group.members[index]
                 self.groups_changed.emit()
-                return
-        if isinstance(member, SimpleSkipMember) and self.is_simple_skip_in_group(member):
-            return
-        self._fixed_members.append(member)
+                return True
+        if self.member_owner(member) is not None:
+            return False
+        self._fixed_group.members.append(member)
         self.groups_changed.emit()
+        return True
+
+    def add_member_to_current_group(self, member: SwitchMember) -> bool:
+        group = self.current_group()
+        if group is None or self.member_owner(member) is not None:
+            return False
+        group.members.append(member)
+        if not group.stages:
+            group.stages.append([])
+        self._sort_group_members(group)
+        self.groups_changed.emit()
+        return True
 
     # ---- 简单跳过 IB ----
     def simple_skips(self) -> list[SimpleSkipMember]:
@@ -176,7 +234,7 @@ class AppState(QObject):
         )
 
     def is_simple_skip_managed(self, member: SimpleSkipMember) -> bool:
-        return self.is_simple_skip_in_group(member) or self.is_fixed_member(member)
+        return self.member_owner(member) is not None
 
     def update_simple_skip(
         self,
@@ -188,7 +246,7 @@ class AppState(QObject):
         old_hash = member.hash
         member.section = section
         member.hash = hash_value
-        for existing in self._fixed_members:
+        for existing in self._fixed_group.members:
             if (
                 isinstance(existing, SimpleSkipMember)
                 and existing is not member
@@ -213,9 +271,9 @@ class AppState(QObject):
         self._simple_skips = [
             existing for existing in self._simple_skips if existing is not member
         ]
-        self._fixed_members = [
+        self._fixed_group.members = [
             existing
-            for existing in self._fixed_members
+            for existing in self._fixed_group.members
             if not (
                 isinstance(existing, SimpleSkipMember)
                 and existing.section.casefold() == member.section.casefold()

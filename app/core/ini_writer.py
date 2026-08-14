@@ -22,10 +22,10 @@ from app.core.game_template import GameKind, active_target_section, detect_game
 from app.models import (
     SIMPLE_SKIP_SECTION_PREFIX,
     DrawIndexedMember,
+    FixedGroup,
     Group,
     IniDocument,
     SimpleSkipMember,
-    SwitchMember,
 )
 
 CONSTANTS_HEADER_COMMENT = "; Constants ---------------------------"
@@ -478,7 +478,7 @@ def _validate_simple_skips(
     header_block: list[str],
     groups: list[Group],
     simple_skips: list[SimpleSkipMember],
-    fixed_members: list[SwitchMember],
+    fixed_group: FixedGroup,
 ) -> None:
     existing_names = {name.casefold() for name, _s, _e in ranges if name}
     generated_header_names = {
@@ -510,7 +510,7 @@ def _validate_simple_skips(
         definitions[folded] = member
 
     fixed_sections: set[str] = set()
-    for member in fixed_members:
+    for member in fixed_group.members:
         if not isinstance(member, SimpleSkipMember):
             continue
         folded = member.section.casefold()
@@ -542,10 +542,10 @@ def _validate_simple_skips(
 
 def _build_simple_skip_blocks(
     groups: list[Group],
-    fixed_members: list[SwitchMember],
+    fixed_group: FixedGroup,
 ) -> list[list[str]]:
     blocks: list[list[str]] = []
-    for member in fixed_members:
+    for member in fixed_group.members:
         if not isinstance(member, SimpleSkipMember):
             continue
         blocks.append([
@@ -590,7 +590,7 @@ def render_full_ini(
     groups: list[Group],
     game: GameKind = GameKind.AUTO,
     simple_skips: list[SimpleSkipMember] | None = None,
-    fixed_members: list[SwitchMember] | None = None,
+    fixed_group: FixedGroup | None = None,
 ) -> str:
     """根据 IniDocument、Group 列表、游戏类型生成完整 ini 文本。
 
@@ -598,10 +598,10 @@ def render_full_ini(
     """
     raw_lines = _strip_iswm_ranges(list(doc.raw_lines))
     ranges = _find_section_ranges(raw_lines)
-    fixed_members = fixed_members or []
+    fixed_group = fixed_group or FixedGroup()
     if simple_skips is None:
         by_section: dict[str, SimpleSkipMember] = {}
-        for member in fixed_members:
+        for member in fixed_group.members:
             if isinstance(member, SimpleSkipMember):
                 by_section.setdefault(member.section.casefold(), member)
         for group in groups:
@@ -651,7 +651,7 @@ def render_full_ini(
         header_block,
         groups,
         simple_skips,
-        fixed_members,
+        fixed_group,
     )
     header_inserted = False
 
@@ -714,7 +714,7 @@ def render_full_ini(
     if not header_inserted:
         append_header()
 
-    for block in _build_simple_skip_blocks(groups, fixed_members):
+    for block in _build_simple_skip_blocks(groups, fixed_group):
         _append_with_single_blank(new_lines, block)
 
     # 5. 收尾：去掉文件末尾多余的空行（最多保留 1 个）

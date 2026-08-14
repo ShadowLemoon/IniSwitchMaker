@@ -24,29 +24,38 @@ msgid "保留 {kept} 个成员，移除 {removed} 个成员。"
 msgstr ""
 
 #: app/ui/migration_dialog.py
-msgid "[{section}] {name}：顶点数 {count}"
+msgid "确认部位迁移"
 msgstr ""
 
-msgid "迁移到顶点数 {count}（{args}）"
+msgid "以下旧部位在同一 section 中找到了同名候选，但顶点数不同。请为每项选择新部位；选择「不迁移」会将旧成员从分组或常显列表移除。"
 msgstr ""
 
-msgid "选择顶点数迁移"
+msgid "• [{section}] {label}"
 msgstr ""
 
-msgid "不迁移（移除该成员）"
+msgid "（无标签，drawindexed = {args}）"
 msgstr ""
 
-msgid "应用迁移"
+msgid "以下 {n} 个旧成员未找到同一 section 下的同名候选，将自动移除：\n{items}"
+msgstr ""
+
+msgid "旧部位：{label}"
+msgstr ""
+
+msgid "不迁移（移除旧成员）"
+msgstr ""
+
+msgid "新部位：{label} · drawindexed = {args}"
+msgstr ""
+
+msgid "应用选择"
+msgstr ""
+
+msgid "取消打开"
 msgstr ""
 
 msgid "迁移目标重复"
 msgstr ""
 
 msgid "同一个新部位不能同时对应多个旧部位，请重新选择。"
-msgstr ""
-
-msgid "以下项目名字相同但顶点数发生变化，请逐项选择。未选择的项目会从原分组或常显列表移除。另有 {n} 个项目无法按同一 section、同一名字匹配，也会被移除。"
-msgstr ""
-
-msgid "以下项目名字相同但顶点数发生变化，请逐项选择。未选择的项目会从原分组或常显列表移除。"
 msgstr ""

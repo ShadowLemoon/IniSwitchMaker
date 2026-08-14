@@ -161,25 +161,18 @@ class PartsPool(QWidget, RetranslatableMixin):
         self.skip_title.setText(_("简单跳过 IB"))
         self.empty_hint.setText(_("（尚未加载 ini，可拖入或用左上角按钮选择）"))
 
-    def _managed_set(self) -> set[tuple[str, str, str]]:
-        managed: set[tuple[str, str, str]] = set()
-        for group in self._state.groups():
-            for member in group.members:
-                if isinstance(member, DrawIndexedMember):
-                    managed.add((member.section, member.label, member.raw_args))
-        for member in self._state.fixed_members():
-            if isinstance(member, DrawIndexedMember):
-                managed.add((member.section, member.label, member.raw_args))
-        return managed
-
     def _apply_item_state(
         self,
         item: QListWidgetItem,
         call: DrawCall,
-        managed: set[tuple[str, str, str]],
     ) -> None:
         disabled_color = Qt.lightGray if isDarkTheme() else Qt.gray
-        is_managed = (call.section, call.label or "", call.raw_args or "") in managed
+        member = DrawIndexedMember(
+            section=call.section,
+            label=call.label or "",
+            raw_args=call.raw_args or "",
+        )
+        is_managed = self._state.member_owner(member) is not None
         lock = "✓ " if is_managed else ""
         item.setText(f"{lock}{call.label or _('<未命名>')}")
         if is_managed:
@@ -205,13 +198,12 @@ class PartsPool(QWidget, RetranslatableMixin):
             item.setData(Qt.ForegroundRole, None)
 
     def _refresh_all_states(self) -> None:
-        managed = self._managed_set()
         for section_list in self._section_lists.values():
             for row in range(section_list.count()):
                 item = section_list.item(row)
                 call = item.data(Qt.UserRole)
                 if call is not None:
-                    self._apply_item_state(item, call, managed)
+                    self._apply_item_state(item, call)
         self._refresh_simple_skips()
 
     def _refresh_simple_skips(self) -> None:
@@ -327,12 +319,11 @@ class PartsPool(QWidget, RetranslatableMixin):
             return
         menu = RoundMenu(parent=self.simple_skip_list)
         is_fixed = self._state.is_fixed_member(member)
+        owner = self._state.member_owner(member)
         pin_icon = FluentIcon.UNPIN if is_fixed else FluentIcon.PIN
         pin_text = _("移出常显") if is_fixed else _("加入常显")
         pin_action = Action(pin_icon, pin_text)
-        pin_action.setEnabled(
-            is_fixed or not self._state.is_simple_skip_in_group(member)
-        )
+        pin_action.setEnabled(is_fixed or owner is None)
         pin_action.triggered.connect(
             lambda: self._state.toggle_fixed_member(member)
         )
@@ -359,10 +350,12 @@ class PartsPool(QWidget, RetranslatableMixin):
             raw_args=call.raw_args or "",
         )
         is_fixed = self._state.is_fixed_member(member)
+        owner = self._state.member_owner(member)
         menu = RoundMenu(parent=section_list)
         icon = FluentIcon.UNPIN if is_fixed else FluentIcon.PIN
         action_text = _("移出常显") if is_fixed else _("加入常显")
         action = Action(icon, action_text)
+        action.setEnabled(is_fixed or owner is None)
         action.triggered.connect(lambda: self._state.toggle_fixed_member(member))
         menu.addAction(action)
         menu.exec(section_list.viewport().mapToGlobal(pos), ani=True)
@@ -386,7 +379,6 @@ class PartsPool(QWidget, RetranslatableMixin):
             return
         self.empty_hint.setVisible(False)
 
-        managed = self._managed_set()
         insert_at = 0
         for section_name, calls in doc.sections.items():
             head = SubtitleLabel(f"[{section_name}]")
@@ -404,7 +396,7 @@ class PartsPool(QWidget, RetranslatableMixin):
             for call in calls:
                 item = QListWidgetItem("")
                 item.setData(Qt.UserRole, call)
-                self._apply_item_state(item, call, managed)
+                self._apply_item_state(item, call)
                 section_list.addItem(item)
             self._sections_layout.insertWidget(insert_at, section_list)
             insert_at += 1

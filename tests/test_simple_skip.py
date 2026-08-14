@@ -8,7 +8,13 @@ from pathlib import Path
 from app.core import project
 from app.core.ini_parser import parse_ini
 from app.core.ini_writer import render_full_ini
-from app.models import DrawIndexedMember, Group, IniDocument, SimpleSkipMember
+from app.models import (
+    DrawIndexedMember,
+    FixedGroup,
+    Group,
+    IniDocument,
+    SimpleSkipMember,
+)
 from app.ui.state import AppState
 
 
@@ -347,9 +353,9 @@ class SimpleSkipTests(unittest.TestCase):
     }]
   }],
   "fixed_members": [{
-    "section": "TextureOverrideBody",
-    "label": "Part (1)",
-    "raw_args": "1, 2, 3"
+    "section": "TextureOverrideHead",
+    "label": "Head (2)",
+    "raw_args": "2, 0, 0"
   }],
   "game": "auto",
   "parts_fingerprint": "fingerprint"
@@ -361,10 +367,12 @@ class SimpleSkipTests(unittest.TestCase):
             project._PROJECT_ROOT_DEFAULT = old_root
 
         self.assertIsNotNone(loaded)
-        groups, fixed, simple_skips, _game, _fingerprint = loaded
+        groups, fixed_group, simple_skips, _game, _fingerprint = loaded
         self.assertIsInstance(groups[0].members[0], DrawIndexedMember)
         self.assertIsInstance(groups[0].members[1], SimpleSkipMember)
-        self.assertIsInstance(fixed[0], DrawIndexedMember)
+        self.assertIsInstance(fixed_group, FixedGroup)
+        self.assertIsInstance(fixed_group.members[0], DrawIndexedMember)
+        self.assertEqual(fixed_group.members[0].section, "TextureOverrideHead")
         self.assertEqual(simple_skips, [groups[0].members[1]])
         self.assertEqual(groups[0].stages, [[0, 1]])
 
@@ -386,7 +394,7 @@ class SimpleSkipTests(unittest.TestCase):
                     ini_path,
                     "fingerprint",
                     [group],
-                    fixed_members=[draw],
+                    fixed_group=FixedGroup([draw]),
                     simple_skips=[skip],
                 )
                 payload = json.loads(target.read_text(encoding="utf-8"))
@@ -431,8 +439,8 @@ class SimpleSkipTests(unittest.TestCase):
             project._PROJECT_ROOT_DEFAULT = old_root
 
         self.assertIsNotNone(loaded)
-        groups, fixed, simple_skips, game, fingerprint = loaded
-        self.assertEqual(fixed, [])
+        groups, fixed_group, simple_skips, game, fingerprint = loaded
+        self.assertEqual(fixed_group, FixedGroup())
         self.assertEqual(simple_skips, [member])
         self.assertEqual(groups[0].members, [member])
         self.assertEqual(groups[0].stages, [[0]])
@@ -445,7 +453,7 @@ class SimpleSkipTests(unittest.TestCase):
             self._doc(["[TextureOverrideBody]", "hash = abcdef12"]),
             [],
             simple_skips=[member],
-            fixed_members=[member],
+            fixed_group=FixedGroup([member]),
         )
 
         block = text.split("; ISWM BEGIN SIMPLE SKIP TextureOverrideAlwaysSkipIB", 1)[1]
@@ -464,7 +472,7 @@ class SimpleSkipTests(unittest.TestCase):
                 self._doc(["[TextureOverrideBody]", "hash = abcdef12"]),
                 [group],
                 simple_skips=[member],
-                fixed_members=[member],
+                fixed_group=FixedGroup([member]),
             )
 
     def test_fixed_simple_skip_round_trip_backfills_pool(self) -> None:
@@ -479,43 +487,35 @@ class SimpleSkipTests(unittest.TestCase):
                     ini_path,
                     "fingerprint",
                     [],
-                    fixed_members=[member],
+                    fixed_group=FixedGroup([member]),
                 )
                 loaded = project.load_project(ini_path)
         finally:
             project._PROJECT_ROOT_DEFAULT = old_root
 
         self.assertIsNotNone(loaded)
-        _groups, fixed, simple_skips, _game, _fingerprint = loaded
-        self.assertEqual(fixed, [member])
+        _groups, fixed_group, simple_skips, _game, _fingerprint = loaded
+        self.assertEqual(fixed_group, FixedGroup([member]))
         self.assertEqual(simple_skips, [member])
-        self.assertIsInstance(fixed[0], SimpleSkipMember)
+        self.assertIsInstance(fixed_group.members[0], SimpleSkipMember)
 
     def test_state_syncs_fixed_simple_skip_edit_and_delete(self) -> None:
         state = AppState()
         member = simple_skip("TextureOverrideOldIB", "12345678")
         fixed_copy = simple_skip("TextureOverrideOldib", "12345678")
-        group_copy = simple_skip("TextureOverrideOLDIB", "12345678")
         state.set_simple_skips([member])
-        state.set_fixed_members([fixed_copy])
-        state.set_groups([Group("IB", "VK_UP", "$ib", [group_copy], [[0]])])
+        state.set_fixed_group(FixedGroup([fixed_copy]))
 
         self.assertTrue(state.is_simple_skip_managed(member))
         state.update_simple_skip(member, "TextureOverrideNewIB", "87654321")
         self.assertEqual(
-            state.fixed_members(),
-            [simple_skip("TextureOverrideNewIB", "87654321")],
-        )
-        self.assertEqual(
-            state.groups()[0].members,
-            [simple_skip("TextureOverrideNewIB", "87654321")],
+            state.fixed_group(),
+            FixedGroup([simple_skip("TextureOverrideNewIB", "87654321")]),
         )
 
         state.remove_simple_skip(member)
         self.assertEqual(state.simple_skips(), [])
-        self.assertEqual(state.fixed_members(), [])
-        self.assertEqual(state.groups()[0].members, [])
-        self.assertEqual(state.groups()[0].stages, [[]])
+        self.assertEqual(state.fixed_group(), FixedGroup())
 
     def test_state_does_not_fix_simple_skip_already_in_group(self) -> None:
         state = AppState()
@@ -525,8 +525,30 @@ class SimpleSkipTests(unittest.TestCase):
 
         state.toggle_fixed_member(member)
 
-        self.assertEqual(state.fixed_members(), [])
+        self.assertEqual(state.fixed_group(), FixedGroup())
         self.assertTrue(state.is_simple_skip_managed(member))
+
+    def test_drawindexed_member_has_bidirectional_owner_exclusion(self) -> None:
+        member = DrawIndexedMember(
+            section="TextureOverrideBody",
+            label="Body (1)",
+            raw_args="1, 0, 0",
+        )
+
+        fixed_state = AppState()
+        fixed_state.set_groups([Group("Body", "VK_UP", "$body", [], [[]])])
+        self.assertTrue(fixed_state.toggle_fixed_member(member))
+        self.assertIs(fixed_state.member_owner(member), fixed_state.fixed_group())
+        self.assertFalse(fixed_state.add_member_to_current_group(member))
+        self.assertEqual(fixed_state.groups()[0].members, [])
+
+        grouped_state = AppState()
+        group = Group("Body", "VK_UP", "$body", [], [[]])
+        grouped_state.set_groups([group])
+        self.assertTrue(grouped_state.add_member_to_current_group(member))
+        self.assertIs(grouped_state.member_owner(member), group)
+        self.assertFalse(grouped_state.toggle_fixed_member(member))
+        self.assertEqual(grouped_state.fixed_group(), FixedGroup())
 
 
 if __name__ == "__main__":
