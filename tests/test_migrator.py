@@ -16,6 +16,8 @@ from app.models import (
     Group,
     IniDocument,
     SimpleSkipMember,
+    StageSlot,
+    SwitchMember,
 )
 
 
@@ -36,6 +38,23 @@ def member(section: str, label: str, raw_args: str) -> DrawIndexedMember:
     return DrawIndexedMember(section=section, label=label, raw_args=raw_args)
 
 
+def legacy_group(
+    name: str,
+    key: str,
+    var: str,
+    members: list[SwitchMember] | None = None,
+    stages: list[list[int]] | None = None,
+    back: str = "",
+) -> Group:
+    """构造单挂载点的旧形态组（等价于旧 Group 构造签名）。"""
+    return Group(
+        name=name,
+        key=key,
+        back=back,
+        slots=[StageSlot(var=var, members=list(members or []), stages=list(stages or []))],
+    )
+
+
 class MigratorTests(unittest.TestCase):
     def test_parse_label_signature(self) -> None:
         signature = parse_label_signature("  护肩 (351) ")
@@ -47,7 +66,7 @@ class MigratorTests(unittest.TestCase):
     def test_same_name_and_count_updates_raw_args(self) -> None:
         old = member("[TextureOverrideBody]", "护肩 (351)", "1518, 612, 0")
         new = member("[TextureOverrideBody]", "护肩 (351)", "1600, 800, 0")
-        group = Group("服装", "VK_UP", "$coat", [old], [[0]])
+        group = legacy_group("服装", "VK_UP", "$coat", [old], [[0]])
         prep = prepare_migration(make_doc([
             DrawCall(new.section, 0, new.label, new.raw_args, 1, False),
         ]), [group], FixedGroup())
@@ -55,14 +74,15 @@ class MigratorTests(unittest.TestCase):
         self.assertEqual(prep.changes, [])
         self.assertEqual(prep.unavailable, set())
         result = apply_migration([group], FixedGroup(), prep.resolved)
-        self.assertEqual(result.groups[0].members, [new])
-        self.assertEqual(result.groups[0].stages, [[0]])
+        slot = result.groups[0].slots[0]
+        self.assertEqual(slot.members, [new])
+        self.assertEqual(slot.stages, [[0]])
 
     def test_vertex_count_change_is_pending_and_selection_reindexes_stages(self) -> None:
         old_a = member("Body", "护肩 (351)", "1518, 612, 0")
         old_b = member("Body", "背 (200)", "100, 0, 0")
         new_a = member("Body", "护肩 (400)", "1800, 900, 0")
-        group = Group("组", "VK_UP", "$v", [old_a, old_b], [[0, 1], [1]])
+        group = legacy_group("组", "VK_UP", "$v", [old_a, old_b], [[0, 1], [1]])
         prep = prepare_migration(make_doc([
             DrawCall(new_a.section, 0, new_a.label, new_a.raw_args, 1, False),
             DrawCall(old_b.section, 1, old_b.label, old_b.raw_args, 2, False),
@@ -79,20 +99,22 @@ class MigratorTests(unittest.TestCase):
                 member_key(old_a): new_a,
             },
         )
-        self.assertEqual(result.groups[0].members, [new_a, old_b])
-        self.assertEqual(result.groups[0].stages, [[0, 1], [1]])
+        slot = result.groups[0].slots[0]
+        self.assertEqual(slot.members, [new_a, old_b])
+        self.assertEqual(slot.stages, [[0, 1], [1]])
 
     def test_unselected_member_is_removed_and_stage_indices_are_compacted(self) -> None:
         old_a = member("Body", "A (1)", "1, 0, 0")
         old_b = member("Body", "B (2)", "2, 1, 0")
         old_c = member("Body", "C (3)", "3, 3, 0")
-        group = Group("组", "VK_UP", "$v", [old_a, old_b, old_c], [[0, 2], [1, 2]])
+        group = legacy_group("组", "VK_UP", "$v", [old_a, old_b, old_c], [[0, 2], [1, 2]])
         result = apply_migration(
             [group], FixedGroup(), {member_key(old_a): old_a, member_key(old_c): old_c}
         )
 
-        self.assertEqual(result.groups[0].members, [old_a, old_c])
-        self.assertEqual(result.groups[0].stages, [[0, 1], [1]])
+        slot = result.groups[0].slots[0]
+        self.assertEqual(slot.members, [old_a, old_c])
+        self.assertEqual(slot.stages, [[0, 1], [1]])
         self.assertEqual(result.removed_count, 1)
 
     def test_multiple_changed_counts_are_exposed_as_choices(self) -> None:
@@ -101,7 +123,7 @@ class MigratorTests(unittest.TestCase):
             member("Body", "护肩 (400)", "2, 0, 0"),
             member("Body", "护肩 (500)", "3, 0, 0"),
         ]
-        group = Group("组", "VK_UP", "$v", [old], [[0]])
+        group = legacy_group("组", "VK_UP", "$v", [old], [[0]])
         prep = prepare_migration(
             make_doc([
                 DrawCall(item.section, index, item.label, item.raw_args, index + 1, False)
@@ -130,7 +152,7 @@ class MigratorTests(unittest.TestCase):
         old_changed = member("Body", "护肩 (351)", "old, 0, 0")
         old_exact = member("Body", "护肩 (351)", "new, 0, 0")
         new = member("Body", "护肩 (351)", "new, 0, 0")
-        group = Group("组", "VK_UP", "$v", [old_changed, old_exact], [[0, 1]])
+        group = legacy_group("组", "VK_UP", "$v", [old_changed, old_exact], [[0, 1]])
         prep = prepare_migration(
             make_doc([DrawCall(new.section, 0, new.label, new.raw_args, 1, False)]),
             [group], FixedGroup(),
@@ -143,13 +165,14 @@ class MigratorTests(unittest.TestCase):
         skip = SimpleSkipMember(
             section="TextureOverrideSimpleSkipIB", hash="12345678"
         )
-        group = Group("组", "VK_UP", "$v", [old, skip], [[0, 1]])
+        group = legacy_group("组", "VK_UP", "$v", [old, skip], [[0, 1]])
 
         prep = prepare_migration(make_doc([]), [group], FixedGroup())
         result = apply_migration([group], FixedGroup(), prep.resolved)
 
-        self.assertEqual(result.groups[0].members, [skip])
-        self.assertEqual(result.groups[0].stages, [[0]])
+        slot = result.groups[0].slots[0]
+        self.assertEqual(slot.members, [skip])
+        self.assertEqual(slot.stages, [[0]])
         self.assertEqual(result.kept_count, 1)
         self.assertEqual(result.removed_count, 1)
 
@@ -169,13 +192,50 @@ class MigratorTests(unittest.TestCase):
     def test_section_change_is_not_a_candidate(self) -> None:
         old = member("OldBody", "护肩 (351)", "1, 0, 0")
         new = member("NewBody", "护肩 (400)", "2, 0, 0")
-        group = Group("组", "VK_UP", "$v", [old], [[0]])
+        group = legacy_group("组", "VK_UP", "$v", [old], [[0]])
         prep = prepare_migration(
             make_doc([DrawCall(new.section, 0, new.label, new.raw_args, 1, False)]),
             [group], FixedGroup(),
         )
         self.assertEqual(prep.changes, [])
         self.assertEqual(prep.unavailable, {member_key(old)})
+
+    def test_nested_children_are_migrated_recursively(self) -> None:
+        old_parent = member("Body", "服装 (500)", "1, 0, 0")
+        old_child = member("Body", "丝袜 (200)", "2, 0, 0")
+        new_parent = member("Body", "服装 (500)", "9, 0, 0")
+        new_child = member("Body", "丝袜 (200)", "8, 0, 0")
+        child = legacy_group("腿部", "VK_DOWN", "$leg")
+        child.slots[0].members = [old_child]
+        child.slots[0].stages = [[0]]
+        parent = Group(
+            name="服装",
+            key="VK_UP",
+            slots=[
+                StageSlot(var="$coat", members=[old_parent], stages=[[0]]),
+                StageSlot(
+                    parent_slot=0, parent_stage=0, var="$coatB",
+                    members=[old_parent], stages=[[0]],
+                ),
+            ],
+            children=[child],
+        )
+        resolved = {
+            member_key(old_parent): new_parent,
+            member_key(old_child): new_child,
+        }
+        result = apply_migration([parent], FixedGroup(), resolved)
+
+        migrated_parent = result.groups[0]
+        self.assertEqual(migrated_parent.slots[0].members, [new_parent])
+        self.assertEqual(migrated_parent.slots[1].members, [new_parent])
+        self.assertEqual(migrated_parent.slots[1].parent_stage, 0)
+        migrated_child = migrated_parent.children[0]
+        self.assertEqual(migrated_child.slots[0].members, [new_child])
+        self.assertEqual(migrated_child.slots[0].var, "$leg")
+        self.assertEqual(migrated_child.slots[0].parent_stage, 0)
+        self.assertEqual(result.removed_count, 0)
+        self.assertEqual(result.kept_count, 3)
 
 
 if __name__ == "__main__":

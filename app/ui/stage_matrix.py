@@ -1,8 +1,13 @@
 """右栏：档位矩阵。
 
-单表显示，行按 TextureOverride 节分组：每个节起始处插入一行"分组标题"
-（整行合并，无 checkbox）。其余行 = 该节下被加入本组的成员。
+单表显示当前挂载点（slot）：行按 TextureOverride 节分组：每个节起始处插入一行"分组标题"
+（整行合并，无 checkbox）。其余行 = 该节下被加入当前挂载点的成员。
 列 = 档位（0..N-1），单元格 = qfw.CheckBox。
+
+嵌套切换组：
+    - 顶部挂载点标签一行，一次编辑一个挂载点（切换式，不同时显示多个矩阵）。
+    - 档位增删/重排只作用于当前挂载点。
+    - 删除挂有子组的档位按联动规则拦截或解除挂载。
 """
 from __future__ import annotations
 
@@ -21,6 +26,7 @@ from qfluentwidgets import (
     CheckBox,
     FluentIcon,
     MessageBox,
+    MessageBoxBase,
     PrimaryPushButton,
     PushButton,
     RoundMenu,
@@ -32,7 +38,7 @@ from qfluentwidgets import (
 
 from app.i18n.core import _
 from app.i18n.retranslatable import RetranslatableMixin
-from app.models import DrawCall, DrawIndexedMember, SimpleSkipMember
+from app.models import DrawCall, DrawIndexedMember, Group, SimpleSkipMember, StageSlot
 from app.ui.parts_pool import DRAWCALL_MIME, SIMPLE_SKIP_MIME
 from app.ui.state import AppState
 
@@ -92,11 +98,12 @@ class StageMatrix(QWidget, RetranslatableMixin):
         super().__init__(parent)
         self._state = state
         self.setAcceptDrops(True)
-        # 表格行 → 全局 member 索引（section 标题行存 -1）
+        # 表格行 → 当前挂载点内 member 索引（section 标题行存 -1）
         self._row_to_member: list[int] = []
         self._current_member: int = -1
         self._build_ui()
         self._state.current_group_changed.connect(lambda _i: self._refresh())
+        self._state.current_slot_changed.connect(lambda _i: self._refresh())
         self._state.groups_changed.connect(self._refresh)
         self._state.document_changed.connect(lambda _d: self._refresh())
         self._bind_i18n()
@@ -108,6 +115,18 @@ class StageMatrix(QWidget, RetranslatableMixin):
 
         self.title = StrongBodyLabel("")
         root.addWidget(self.title)
+
+        # 挂载点切换标签行
+        self.slot_bar = QHBoxLayout()
+        self.slot_bar.setSpacing(6)
+        self.slot_label = CaptionLabel(_("挂载点："))
+        self.slot_bar.addWidget(self.slot_label)
+        self.slot_bar.addStretch(1)
+        self.btn_add_mount = PushButton(FluentIcon.ADD, _("添加挂载点"))
+        self.btn_add_mount.clicked.connect(self._on_add_mount)
+        self.btn_add_mount.hide()
+        self.slot_bar.addWidget(self.btn_add_mount)
+        root.addLayout(self.slot_bar)
 
         bar = QHBoxLayout()
         bar.setSpacing(8)
@@ -168,6 +187,8 @@ class StageMatrix(QWidget, RetranslatableMixin):
         self.title.setText(_("档位矩阵"))
         self.btn_add_stage.setText(_("+ 档位"))
         self.btn_del_stage.setText(_("- 末档"))
+        self.slot_label.setText(_("挂载点："))
+        self.btn_add_mount.setText(_("添加挂载点"))
         self._refresh()
 
     # ---- 拖入 ----
@@ -249,28 +270,104 @@ class StageMatrix(QWidget, RetranslatableMixin):
         else:
             ev.ignore()
 
+    # ---- 挂载点切换 ----
+    def _slot_buttons(self) -> list[PushButton]:
+        found = []
+        for i in range(self.slot_bar.count()):
+            w = self.slot_bar.itemAt(i).widget()
+            if isinstance(w, PushButton) and w is not self.btn_add_mount and w.property(
+                "slot_index"
+            ) is not None:
+                found.append(w)
+        return found
+
+    def _refresh_slot_bar(self) -> None:
+        """重建挂载点切换标签行。"""
+        for btn in self._slot_buttons():
+            self.slot_bar.removeWidget(btn)
+            btn.hide()
+            btn.deleteLater()
+
+        g = self._state.current_group()
+        if g is None:
+            self.slot_label.hide()
+            self.btn_add_mount.hide()
+            return
+        self.slot_label.show()
+
+        for idx, slot in enumerate(g.slots):
+            btn = PushButton(self._slot_display_name(g, idx, slot))
+            btn.setProperty("slot_index", idx)
+            btn.setCheckable(True)
+            btn.setChecked(idx == self._state.current_slot_index())
+            btn.clicked.connect(
+                lambda _c, i=idx: self._state.set_current_slot(i)
+            )
+            self.slot_bar.insertWidget(self.slot_bar.count() - 2, btn)
+
+        # 子组才允许添加挂载点；根组不提供。
+        is_root = self._state.parent_of(g) is None
+        self.btn_add_mount.setVisible(not is_root)
+
+    def _slot_display_name(self, g: Group, idx: int, slot: StageSlot) -> str:
+        parent = self._state.parent_of(g)
+        if parent is None:
+            return _("根挂载点")
+        parent_group, parent_slot_index = parent
+        if not (0 <= parent_slot_index < len(parent_group.slots)):
+            return _("挂载点 {n}").format(n=idx + 1)
+        parent_slot = parent_group.slots[parent_slot_index]
+        parent_stage = slot.parent_stage
+        stage_label = _("档 {n}").format(n=parent_stage)
+        return f"{parent_group.name} › {stage_label}"
+
+    def _on_add_mount(self) -> None:
+        g = self._state.current_group()
+        if g is None:
+            return
+        parent = self._state.parent_of(g)
+        if parent is None:
+            return
+        parent_group, parent_slot_index = parent
+        parent_slot = parent_group.slots[parent_slot_index]
+        # 找出候选池非空的档位列表
+        available = [
+            i for i, stage in enumerate(parent_slot.stages)
+            if stage and not any(
+                s.parent_slot == parent_slot_index
+                and s.parent_stage == i
+                for s in g.slots
+            )
+        ]
+        if not available:
+            InfoBar = _lazy_info_bar()
+            InfoBar.warning(
+                title=_("无法添加挂载点"),
+                content=_("父组没有候选池非空且未占用的档位。"),
+                parent=self.window(),
+                duration=4000,
+            )
+            return
+        # 让用户选择挂载到哪个父档
+        dlg = _MountStageDialog(available, parent_group.name, self.window())
+        if not dlg.exec():
+            return
+        self._state.add_slot_to_current_group(dlg.selected_stage())
+
     # ---- 增删档位 / 删成员 ----
     def _on_add_stage(self) -> None:
-        g = self._state.current_group()
-        if g is None:
-            return
-        g.stages.append([])
-        self._state.notify_group_mutated()
+        self._state.add_stage_to_current_slot()
 
     def _on_del_stage(self) -> None:
-        g = self._state.current_group()
-        if g is None or not g.stages:
-            return
-        g.stages.pop()
-        self._state.notify_group_mutated()
+        self._state.remove_last_stage_from_current_slot()
 
     def _on_cell_toggled(self, member_idx: int, stage_idx: int, checked: bool) -> None:
-        g = self._state.current_group()
-        if g is None:
+        slot = self._state.current_slot()
+        if slot is None:
             return
-        if stage_idx >= len(g.stages):
+        if stage_idx >= len(slot.stages):
             return
-        stage = g.stages[stage_idx]
+        stage = slot.stages[stage_idx]
         if checked and member_idx not in stage:
             stage.append(member_idx)
         elif not checked and member_idx in stage:
@@ -301,17 +398,17 @@ class StageMatrix(QWidget, RetranslatableMixin):
             return  # 标题行不响应
         self._current_member = m_idx
 
-        g = self._state.current_group()
-        if g is None:
+        slot = self._state.current_slot()
+        if slot is None:
             return
 
         menu = RoundMenu(parent=self.table)
         act_up = Action(FluentIcon.UP, _("上移"))
-        act_up.triggered.connect(lambda: self._move_member(m_idx, -1))
-        act_up.setEnabled(self._can_move(g, m_idx, -1))
+        act_up.triggered.connect(lambda: self._move_member(slot, m_idx, -1))
+        act_up.setEnabled(self._can_move(slot, m_idx, -1))
         act_down = Action(FluentIcon.DOWN, _("下移"))
-        act_down.triggered.connect(lambda: self._move_member(m_idx, +1))
-        act_down.setEnabled(self._can_move(g, m_idx, +1))
+        act_down.triggered.connect(lambda: self._move_member(slot, m_idx, +1))
+        act_down.setEnabled(self._can_move(slot, m_idx, +1))
         act_del = Action(FluentIcon.DELETE, _("删除部位"))
         act_del.triggered.connect(lambda: self._delete_member_with_confirm(m_idx))
 
@@ -321,41 +418,30 @@ class StageMatrix(QWidget, RetranslatableMixin):
         menu.addAction(act_del)
         menu.exec(vh.mapToGlobal(pos), ani=True)
 
-    def _move_target(self, g, m_idx: int, delta: int) -> int | None:
-        bucket = _member_bucket(g.members[m_idx])
+    def _move_target(self, slot: StageSlot, m_idx: int, delta: int) -> int | None:
+        bucket = _member_bucket(slot.members[m_idx])
         step = -1 if delta < 0 else 1
-        for target in range(m_idx + step, len(g.members) if step > 0 else -1, step):
-            if _member_bucket(g.members[target]) == bucket:
+        for target in range(m_idx + step, len(slot.members) if step > 0 else -1, step):
+            if _member_bucket(slot.members[target]) == bucket:
                 return target
         return None
 
-    def _can_move(self, g, m_idx: int, delta: int) -> bool:
-        return self._move_target(g, m_idx, delta) is not None
+    def _can_move(self, slot: StageSlot, m_idx: int, delta: int) -> bool:
+        return self._move_target(slot, m_idx, delta) is not None
 
-    def _move_member(self, m_idx: int, delta: int) -> None:
-        g = self._state.current_group()
-        if g is None:
+    def _move_member(self, slot: StageSlot, m_idx: int, delta: int) -> None:
+        if slot is None:
             return
-        target = self._move_target(g, m_idx, delta)
+        target = self._move_target(slot, m_idx, delta)
         if target is None:
             return
-        g.members[m_idx], g.members[target] = g.members[target], g.members[m_idx]
-
-        def remap(i: int) -> int:
-            if i == m_idx:
-                return target
-            if i == target:
-                return m_idx
-            return i
-        g.stages = [[remap(i) for i in stage] for stage in g.stages]
-        self._current_member = target
-        self._state.notify_group_mutated()
+        self._state.switch_member_in_current_slot(m_idx, target)
 
     def _delete_member_with_confirm(self, m_idx: int) -> None:
-        g = self._state.current_group()
-        if g is None or not (0 <= m_idx < len(g.members)):
+        slot = self._state.current_slot()
+        if slot is None or not (0 <= m_idx < len(slot.members)):
             return
-        m = g.members[m_idx]
+        m = slot.members[m_idx]
         label = (
             _("{name} · {hash}").format(name=m.name, hash=m.hash)
             if isinstance(m, SimpleSkipMember)
@@ -363,7 +449,7 @@ class StageMatrix(QWidget, RetranslatableMixin):
         )
         mb = MessageBox(
             _("确认删除部位"),
-            _("将从切换组移除：{label}\n（不影响左栏来源或原 ini 内容）").format(
+            _("将从当前挂载点移除：{label}\n（不影响左栏来源或原 ini 内容）").format(
                 label=label,
             ),
             self.window(),
@@ -372,34 +458,30 @@ class StageMatrix(QWidget, RetranslatableMixin):
         mb.cancelButton.setText(_("取消"))
         if not mb.exec():
             return
-        del g.members[m_idx]
-
-        def remap(i):
-            if i == m_idx:
-                return None
-            return i - 1 if i > m_idx else i
-        new_stages = []
-        for stage in g.stages:
-            new_stages.append([j for j in (remap(i) for i in stage) if j is not None])
-        g.stages = new_stages
-        self._current_member = -1
-        self._state.notify_group_mutated()
+        ok, extra = self._state.delete_member_from_current_slot(m_idx)
+        if ok and extra:
+            _lazy_info_bar().info(
+                title=_("已删除"),
+                content=extra,
+                parent=self.window(),
+                duration=4000,
+            )
 
     # ---- 表头拖动重排 ----
     def _on_column_header_context_menu(self, pos: QPoint) -> None:
         hh = self.table.horizontalHeader()
         col = hh.logicalIndexAt(pos)
-        g = self._state.current_group()
-        if g is None or not (0 <= col < len(g.stages)):
+        slot = self._state.current_slot()
+        if slot is None or not (0 <= col < len(slot.stages)):
             return
 
         menu = RoundMenu(parent=self.table)
         act_left = Action(FluentIcon.LEFT_ARROW, _("左移"))
         act_left.triggered.connect(lambda: self._move_stage(col, -1))
-        act_left.setEnabled(self._can_move_stage(g, col, -1))
+        act_left.setEnabled(self._can_move_stage(slot, col, -1))
         act_right = Action(FluentIcon.RIGHT_ARROW, _("右移"))
         act_right.triggered.connect(lambda: self._move_stage(col, +1))
-        act_right.setEnabled(self._can_move_stage(g, col, +1))
+        act_right.setEnabled(self._can_move_stage(slot, col, +1))
         act_del = Action(FluentIcon.DELETE, _("删除档位"))
         act_del.triggered.connect(lambda: self._delete_stage_with_confirm(col))
 
@@ -409,44 +491,59 @@ class StageMatrix(QWidget, RetranslatableMixin):
         menu.addAction(act_del)
         menu.exec(hh.mapToGlobal(pos), ani=True)
 
-    def _can_move_stage(self, g, stage_idx: int, delta: int) -> bool:
+    def _can_move_stage(self, slot: StageSlot, stage_idx: int, delta: int) -> bool:
         target = stage_idx + delta
-        return 0 <= stage_idx < len(g.stages) and 0 <= target < len(g.stages)
+        return 0 <= stage_idx < len(slot.stages) and 0 <= target < len(slot.stages)
 
     def _move_stage(self, stage_idx: int, delta: int) -> None:
-        g = self._state.current_group()
-        if g is None or not self._can_move_stage(g, stage_idx, delta):
+        slot = self._state.current_slot()
+        if slot is None or not self._can_move_stage(slot, stage_idx, delta):
             return
-        stage = g.stages.pop(stage_idx)
-        g.stages.insert(stage_idx + delta, stage)
-        self._state.notify_group_mutated()
+        self._state.move_stage_in_current_slot(stage_idx, delta)
 
     def _delete_stage_with_confirm(self, stage_idx: int) -> None:
+        slot = self._state.current_slot()
+        if slot is None or not (0 <= stage_idx < len(slot.stages)):
+            return
         g = self._state.current_group()
-        if g is None or not (0 <= stage_idx < len(g.stages)):
-            return
-        mb = MessageBox(
-            _("确认删除档位"),
-            _("将删除档位 {n}，该档位下的勾选状态也会一起删除。").format(n=stage_idx),
-            self.window(),
+        is_root = g is not None and self._state.parent_of(g) is None
+        mounted = (
+            g is not None
+            and bool(self._state._children_mounted_on(g, self._state.current_slot_index(), stage_idx))
         )
-        mb.yesButton.setText(_("删除"))
-        mb.cancelButton.setText(_("取消"))
-        if not mb.exec():
-            return
-        g.stages.pop(stage_idx)
-        self._state.notify_group_mutated()
+        if mounted:
+            mb = MessageBox(
+                _("确认删除档位"),
+                _(
+                    "档位 {n} 下挂有子组。\n"
+                    "若子组还有其他挂载点，将解除此挂载并丢弃该挂载点的勾选配置；"
+                    "若这是子组最后一个挂载点，将被禁止。"
+                ).format(n=stage_idx),
+                self.window(),
+            )
+            mb.yesButton.setText(_("删除"))
+            mb.cancelButton.setText(_("取消"))
+            if not mb.exec():
+                return
+        ok, msg = self._state.delete_stage_with_rules(stage_idx)
+        if not ok:
+            _lazy_info_bar().warning(
+                title=_("无法删除档位"),
+                content=msg or _("该档位下挂有子组。"),
+                parent=self.window(),
+                duration=4000,
+            )
+        elif msg and (is_root or msg.startswith(_("已删除"))):
+            pass  # 常规删除无需打扰
 
     def _on_column_moved(self, _logical: int, old_visual: int, new_visual: int) -> None:
-        """列拖动：直接重排 g.stages 列表，触发 refresh 让 visual 顺序复位。"""
-        g = self._state.current_group()
-        if g is None or old_visual == new_visual:
+        """列拖动：直接重排当前挂载点 stages 列表，触发 refresh 让 visual 顺序复位。"""
+        slot = self._state.current_slot()
+        if slot is None or old_visual == new_visual:
             return
-        if not (0 <= old_visual < len(g.stages) and 0 <= new_visual < len(g.stages)):
+        if not (0 <= old_visual < len(slot.stages) and 0 <= new_visual < len(slot.stages)):
             return
-        stage = g.stages.pop(old_visual)
-        g.stages.insert(new_visual, stage)
-        self._state.notify_group_mutated()
+        self._state.move_stage_in_current_slot(old_visual, new_visual - old_visual)
 
     def _on_row_moved(self, _logical: int, old_visual: int, new_visual: int) -> None:
         """行拖动：只允许同一显示分组内移动。
@@ -454,8 +551,8 @@ class StageMatrix(QWidget, RetranslatableMixin):
         普通成员按 Section 分组，所有简单跳过成员共用一个分组。
         oldVisual/newVisual 是表格内的视觉行号，需要先映射到 member 索引。
         """
-        g = self._state.current_group()
-        if g is None or old_visual == new_visual:
+        slot = self._state.current_slot()
+        if slot is None or old_visual == new_visual:
             return
         if not (0 <= old_visual < len(self._row_to_member)
                 and 0 <= new_visual < len(self._row_to_member)):
@@ -466,23 +563,10 @@ class StageMatrix(QWidget, RetranslatableMixin):
         if m_old < 0 or m_new < 0:
             self._state.notify_group_mutated()
             return
-        if _member_bucket(g.members[m_old]) != _member_bucket(g.members[m_new]):
+        if _member_bucket(slot.members[m_old]) != _member_bucket(slot.members[m_new]):
             self._state.notify_group_mutated()
             return
-        member = g.members.pop(m_old)
-        g.members.insert(m_new, member)
-
-        def remap(i: int) -> int:
-            if i == m_old:
-                return m_new
-            if m_old < m_new and m_old < i <= m_new:
-                return i - 1
-            if m_new < m_old and m_new <= i < m_old:
-                return i + 1
-            return i
-        g.stages = [[remap(i) for i in stage] for stage in g.stages]
-        self._current_member = m_new
-        self._state.notify_group_mutated()
+        self._state.switch_member_in_current_slot(m_old, m_new)
 
     def _show_empty_table(self, headers: list[str]) -> None:
         """显示一个空表格承载框。
@@ -502,8 +586,10 @@ class StageMatrix(QWidget, RetranslatableMixin):
 
     # ---- 渲染 ----
     def _refresh(self) -> None:
+        self._refresh_slot_bar()
         g = self._state.current_group()
-        if g is None:
+        slot = self._state.current_slot()
+        if g is None or slot is None:
             self.hint.setVisible(True)
             self.hint.setText(_("从中栏选择一个组，或新建一个组开始编辑。"))
             self._show_empty_table([_("(无档位)")])
@@ -512,12 +598,12 @@ class StageMatrix(QWidget, RetranslatableMixin):
             return
 
         self.btn_add_stage.setEnabled(True)
-        self.btn_del_stage.setEnabled(bool(g.stages))
+        self.btn_del_stage.setEnabled(bool(slot.stages))
 
-        if not g.members:
+        if not slot.members:
             self.hint.setVisible(True)
-            self.hint.setText(_("把左栏的部位拖到这里加入本组。"))
-            headers = [_("档 {n}").format(n=i) for i in range(len(g.stages))]
+            self.hint.setText(_("把左栏的部位拖到这里加入当前挂载点。"))
+            headers = [_("档 {n}").format(n=i) for i in range(len(slot.stages))]
             self._show_empty_table(headers or [_("(无档位)")])
             return
 
@@ -526,12 +612,12 @@ class StageMatrix(QWidget, RetranslatableMixin):
 
         # 普通成员按 Section 分桶；所有简单跳过成员聚合到同一个桶。
         buckets: dict[tuple[str, str], list[int]] = {}
-        for i, m in enumerate(g.members):
+        for i, m in enumerate(slot.members):
             buckets.setdefault(_member_bucket(m), []).append(i)
 
         # 计算表格行数 = 每个显示分组一个标题行 + 该组成员行
         total_rows = sum(1 + len(v) for v in buckets.values())
-        col_count = max(1, len(g.stages))
+        col_count = max(1, len(slot.stages))
 
         self.table.blockSignals(True)
         # 复位表头 visual 顺序（避免上一轮拖动残留）
@@ -561,9 +647,9 @@ class StageMatrix(QWidget, RetranslatableMixin):
         for c in range(col_count):
             self.table.setColumnWidth(c, 56)
 
-        if g.stages:
+        if slot.stages:
             self.table.setHorizontalHeaderLabels(
-                [_("档 {n}").format(n=i) for i in range(len(g.stages))]
+                [_("档 {n}").format(n=i) for i in range(len(slot.stages))]
             )
         else:
             self.table.setHorizontalHeaderLabels([_("(无档位)")])
@@ -593,7 +679,7 @@ class StageMatrix(QWidget, RetranslatableMixin):
 
             # ---- 成员行 ----
             for mi in member_idxs:
-                m = g.members[mi]
+                m = slot.members[mi]
                 self._row_to_member.append(mi)
                 if isinstance(m, SimpleSkipMember):
                     vh_labels.append(
@@ -601,9 +687,9 @@ class StageMatrix(QWidget, RetranslatableMixin):
                     )
                 else:
                     vh_labels.append(m.label)
-                for c in range(len(g.stages)):
+                for c in range(len(slot.stages)):
                     cb = CheckBox()
-                    cb.setChecked(mi in g.stages[c])
+                    cb.setChecked(mi in slot.stages[c])
                     cb.setFixedSize(32, 32)
                     cb.setStyleSheet(cb.styleSheet() + 'CheckBox { margin-left: 8px; }')
                     cb.toggled.connect(
@@ -617,5 +703,42 @@ class StageMatrix(QWidget, RetranslatableMixin):
         self.table.resizeColumnsToContents()
 
         # 选中状态根据新表清理
-        if not (0 <= self._current_member < len(g.members)):
+        if not (0 <= self._current_member < len(slot.members)):
             self._current_member = -1
+
+
+def _lazy_info_bar():
+    from app.ui.info_bar import InfoBar
+    return InfoBar
+
+
+class _MountStageDialog(MessageBoxBase):
+    """选择挂载到父组的哪个档位。"""
+
+    def __init__(self, stages: list[int], parent_name: str, parent=None) -> None:
+        from qfluentwidgets import ComboBox, SubtitleLabel
+        super().__init__(parent)
+        self._stage = stages[0]
+        self.titleLabel = SubtitleLabel(
+            _("选择挂载到「{name}」的哪个档位：").format(name=parent_name)
+        )
+        self.viewLayout.addWidget(self.titleLabel)
+        from qfluentwidgets import BodyLabel
+        self.contentLabel = BodyLabel(_("只有候选池非空的档位可以挂载。"))
+        self.viewLayout.addWidget(self.contentLabel)
+        self.combo = ComboBox(self)
+        for i in stages:
+            self.combo.addItem(_("档 {n}").format(n=i))
+        if stages:
+            self.combo.setCurrentIndex(0)
+        self.combo.currentIndexChanged.connect(self._on_index)
+        self.viewLayout.addWidget(self.combo)
+        self.yesButton.setText(_("确定"))
+        self.cancelButton.setText(_("取消"))
+        self.widget.setMinimumWidth(360)
+
+    def _on_index(self, idx: int) -> None:
+        self._stage = idx
+
+    def selected_stage(self) -> int:
+        return self._stage

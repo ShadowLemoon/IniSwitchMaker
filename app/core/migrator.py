@@ -4,6 +4,9 @@
 - 注释名字和顶点数相同的成员自动更新到新 raw_args；
 - 同名但顶点数变化的成员交给 UI 逐项选择。
 
+递归处理嵌套切换组：成员迁移与档位重排在每个挂载点（slot）上独立进行，
+子组的 parent_stage 与 var 保持不变。
+
 本模块不依赖 Qt，负责生成候选并在成员被移除后重排档位矩阵。
 """
 from __future__ import annotations
@@ -17,6 +20,7 @@ from app.models import (
     Group,
     IniDocument,
     SimpleSkipMember,
+    StageSlot,
     SwitchMember,
 )
 
@@ -93,13 +97,27 @@ def _referenced_members(
 ) -> dict[MemberKey, DrawIndexedMember]:
     referenced: dict[MemberKey, DrawIndexedMember] = {}
     for group in groups:
-        for member in group.members:
-            if isinstance(member, DrawIndexedMember):
-                referenced.setdefault(member_key(member), member)
+        for slot in group.slots:
+            for member in slot.members:
+                if isinstance(member, DrawIndexedMember):
+                    referenced.setdefault(member_key(member), member)
+        for child in group.children:
+            _collect_referenced(child, referenced)
     for member in fixed_group.members:
         if isinstance(member, DrawIndexedMember):
             referenced.setdefault(member_key(member), member)
     return referenced
+
+
+def _collect_referenced(
+    group: Group, referenced: dict[MemberKey, DrawIndexedMember]
+) -> None:
+    for slot in group.slots:
+        for member in slot.members:
+            if isinstance(member, DrawIndexedMember):
+                referenced.setdefault(member_key(member), member)
+    for child in group.children:
+        _collect_referenced(child, referenced)
 
 
 def prepare_migration(
@@ -195,20 +213,19 @@ def prepare_migration(
     )
 
 
-def apply_migration(
-    groups: list[Group],
-    fixed_group: FixedGroup,
+def _migrate_group(
+    group: Group,
     resolved: dict[MemberKey, DrawIndexedMember],
-) -> MigrationResult:
-    """应用迁移映射；未映射成员会被移除，并重排每个档位的成员索引。"""
-    migrated_groups: list[Group] = []
+) -> tuple[Group, int, int]:
+    """迁移一个组（递归 children），返回 (新组, kept_count, removed_count)。"""
     kept_count = 0
     removed_count = 0
 
-    for group in groups:
+    migrated_slots: list[StageSlot] = []
+    for slot in group.slots:
         migrated_members: list[SwitchMember] = []
         old_to_new: dict[int, int] = {}
-        for old_index, old_member in enumerate(group.members):
+        for old_index, old_member in enumerate(slot.members):
             if isinstance(old_member, SimpleSkipMember):
                 old_to_new[old_index] = len(migrated_members)
                 migrated_members.append(old_member)
@@ -224,18 +241,53 @@ def apply_migration(
 
         migrated_stages = [
             [old_to_new[index] for index in stage if index in old_to_new]
-            for stage in group.stages
+            for stage in slot.stages
         ]
-        migrated_groups.append(
-            Group(
-                name=group.name,
-                key=group.key,
-                var=group.var,
+        migrated_slots.append(
+            StageSlot(
+                parent_slot=slot.parent_slot,
+                parent_stage=slot.parent_stage,
+                var=slot.var,
                 members=migrated_members,
                 stages=migrated_stages,
-                back=group.back,
             )
         )
+
+    migrated_children: list[Group] = []
+    for child in group.children:
+        migrated_child, child_kept, child_removed = _migrate_group(child, resolved)
+        migrated_children.append(migrated_child)
+        kept_count += child_kept
+        removed_count += child_removed
+
+    return (
+        Group(
+            name=group.name,
+            key=group.key,
+            slots=migrated_slots,
+            children=migrated_children,
+            back=group.back,
+        ),
+        kept_count,
+        removed_count,
+    )
+
+
+def apply_migration(
+    groups: list[Group],
+    fixed_group: FixedGroup,
+    resolved: dict[MemberKey, DrawIndexedMember],
+) -> MigrationResult:
+    """应用迁移映射；未映射成员会被移除，并重排每个档位的成员索引。"""
+    migrated_groups: list[Group] = []
+    kept_count = 0
+    removed_count = 0
+
+    for group in groups:
+        migrated_group, group_kept, group_removed = _migrate_group(group, resolved)
+        migrated_groups.append(migrated_group)
+        kept_count += group_kept
+        removed_count += group_removed
 
     migrated_fixed_group_members: list[SwitchMember] = []
     for old_member in fixed_group.members:

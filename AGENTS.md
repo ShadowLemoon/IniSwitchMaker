@@ -23,22 +23,23 @@ IniSwitchMaker 是面向 Windows 的 3DMigoto INI 切换组桌面编辑器，使
 ## 架构与数据流
 
 - `app/core/ini_parser.py`：源 INI → `IniDocument`，负责编码、行尾、Section、KeyBinding、部位、`parts_fingerprint` 和源文件字节快照。
-- `app/core/ini_writer.py`：`IniDocument` + `Group`/`FixedGroup` → 完整 INI；写回前移除旧 ISWM 托管区并重建。
-- `app/core/project.py`：`.iswm.json` 工程的兼容加载与原子保存。
-- `app/core/migrator.py`：源部位变化后的同 Section 增量迁移与档位索引重排。
+- `app/core/ini_writer.py`：`IniDocument` + 切换组树 → 完整 INI；写回前移除旧 ISWM 托管区并重建。嵌套组按挂载点生成 Key Section 与路径化条件，父档未接管成员直出。
+- `app/core/project.py`：`.iswm.json` 工程的兼容加载与原子保存（`slots`/`children` 递归、旧格式兼容）。
+- `app/core/migrator.py`：源部位变化后的同 Section 增量迁移与各挂载点档位索引重排（递归整棵树）。
 - `app/core/rollback.py`：保存前、恢复前回滚点的创建与恢复。
 - `app/ui/editor_page.py`：打开、保存、回滚、工程恢复与迁移流程入口。
-- `app/ui/state.py`：界面共享状态与信号；各面板通过 `AppState` 通信，不直接互相操作。
-- `app/ui/parts_pool.py`：普通部位和简单跳过成员的池展示、折叠、右键常显操作及拖放入口。
-- `app/ui/stage_matrix.py`：切换组成员和档位矩阵展示。
+- `app/ui/state.py`：界面共享状态与信号；当前挂载点、候选池、跨链互斥与联动规则；各面板通过 `AppState` 通信，不直接互相操作。
+- `app/ui/parts_pool.py`：普通部位和简单跳过成员的池展示、折叠、候选池过滤、右键常显操作及拖放入口。
+- `app/ui/stage_matrix.py`：切换组成员和档位矩阵展示（当前挂载点）。
 
 ## 成员模型与归属
 
 - 普通 `drawindexed` 与简单跳过 IB 必须使用独立类型：`DrawIndexedMember` 和 `SimpleSkipMember`。
-- `Group.members` 与 `FixedGroup.members` 使用 `SwitchMember` 联合类型承载两类成员；不要用 hash 哨兵、可选字段堆叠或单一万能成员类重新混合语义。
+- 切换组以树组织：`Group` 持有 `name` / `key` / `back` / `slots` / `children`；`StageSlot`（挂载点）持有 `parent_slot` / `parent_stage` / `var` / `members` / `stages`。成员和档位归挂载点，不归 Group 层；Group 上不存在 `stage_count`。
+- `Group.slots` 与 `FixedGroup.members` 使用 `SwitchMember` 联合类型承载两类成员；不要用 hash 哨兵、可选字段堆叠或单一万能成员类重新混合语义。
 - 常显成员统一由独立 `FixedGroup` 聚合。`FixedGroup` 不是普通 `Group`，不具有按键、变量和档位，也不对应真实 INI Section。
 - 运行时接口传递完整 `FixedGroup`；不要重新引入分散的裸 `fixed_members` 列表或让 UI、Writer、迁移各自维护常显特殊分支。
-- 一个成员最多只能属于一个普通 `Group` 或 `FixedGroup`。归属查询和变更统一经过 `AppState.member_owner()`、`toggle_fixed_member()`、`add_member_to_current_group()` 等状态 API，不要在面板中各自拼接列表判断。
+- 一个成员可以出现在同一条祖先链的多个节点中（父档勾选 + 子组勾选），但不得跨链出现；常显成员与整棵树互斥。归属查询和变更统一经过 `AppState.member_owner()`、`member_position()`、`toggle_fixed_member()`、`add_member_to_current_group()` 等状态 API，不要在面板中各自拼接列表判断。
 - 前端正常状态不会产生同一成员同时属于切换组和常显的工程；不要为这种不存在的历史状态增加猜测性的“普通组优先”迁移或自动去重规则。
 
 ## 工程 JSON 兼容
@@ -69,7 +70,8 @@ IniSwitchMaker 是面向 Windows 的 3DMigoto INI 切换组桌面编辑器，使
 - 保存覆盖源 INI 前必须成功创建回滚点，并使用临时文件加 `os.replace` 原子覆盖。写回成功后重新解析文件，刷新内存中的精确源快照。
 - 原 INI 的非 ISWM 托管逻辑必须保留；不要扩大 `_strip_iswm_ranges()` 的删除范围，也不要修改用户已有的 `[Constants]`、`[Present]` 或 `[Key*]`。
 - 只重建受切换组或常显成员影响的 `TextureOverride` 内容，节内的 hash、资源绑定、`if DRAW_TYPE` 等非 `drawindexed` 逻辑必须保留。
-- 每个有效切换组生成规范化后的 `[Key<组名>]`。可选 `back` 紧跟 `key` 写出；规范化后的 Key Section 与其他组或原 INI 冲突时必须阻止保存。
+- 每个有效挂载点生成规范化后的 `[Key<变量名>]`。可选 `back` 紧跟 `key` 写出；Key Section 名与变量一一对应，与其他挂载点或原 INI 冲突时必须阻止保存。
+- `condition` 在 `$active == 1` 后追加根到叶路径条件（如 `$active == 1 && $shoes == 0`）；根挂载点为 `$active == 1`。
 
 ## UI 与 Qt 约定
 

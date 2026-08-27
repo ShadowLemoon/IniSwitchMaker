@@ -15,12 +15,31 @@ from app.models import (
     Group,
     IniDocument,
     SimpleSkipMember,
+    StageSlot,
+    SwitchMember,
 )
 from app.ui.state import AppState
 
 
 def simple_skip(section: str, hash_value: str) -> SimpleSkipMember:
     return SimpleSkipMember(section=section, hash=hash_value)
+
+
+def legacy_group(
+    name: str,
+    key: str,
+    var: str,
+    members: list[SwitchMember] | None = None,
+    stages: list[list[int]] | None = None,
+    back: str = "",
+) -> Group:
+    """构造单挂载点的旧形态组（等价于旧 Group 构造签名）。"""
+    return Group(
+        name=name,
+        key=key,
+        back=back,
+        slots=[StageSlot(var=var, members=list(members or []), stages=list(stages or []))],
+    )
 
 
 class SimpleSkipTests(unittest.TestCase):
@@ -90,13 +109,7 @@ class SimpleSkipTests(unittest.TestCase):
 
     def test_unchecked_stages_render_handling_skip(self) -> None:
         member = simple_skip("TextureOverrideSimpleSkipIB", "12345678")
-        group = Group(
-            name="IB",
-            key="VK_UP",
-            var="$ib",
-            members=[member],
-            stages=[[], [0], [0]],
-        )
+        group = legacy_group("IB", "VK_UP", "$ib", [member], [[], [0], [0]])
         text = render_full_ini(
             self._doc([
                 "[TextureOverrideBody]",
@@ -115,7 +128,7 @@ class SimpleSkipTests(unittest.TestCase):
 
     def test_group_preview_uses_unchecked_simple_skip_stages(self) -> None:
         member = simple_skip("TextureOverrideSimpleSkipIB", "12345678")
-        group = Group("IB", "VK_UP", "$ib", [member], [[], [0]])
+        group = legacy_group("IB", "VK_UP", "$ib", [member], [[], [0]])
 
         preview = render_group_snippet(group)
 
@@ -124,7 +137,7 @@ class SimpleSkipTests(unittest.TestCase):
 
     def test_all_checked_stages_do_not_render_simple_skip_section(self) -> None:
         member = simple_skip("TextureOverrideSimpleSkipIB", "12345678")
-        group = Group("IB", "VK_UP", "$ib", [member], [[0], [0]])
+        group = legacy_group("IB", "VK_UP", "$ib", [member], [[0], [0]])
 
         full_text = render_full_ini(
             self._doc(["[TextureOverrideBody]", "hash = abcdef12"]),
@@ -143,13 +156,7 @@ class SimpleSkipTests(unittest.TestCase):
             raw_args="1, 2, 3",
         )
         skip = simple_skip("TextureOverrideSimpleSkipIB", "12345678")
-        group = Group(
-            name="Mix",
-            key="VK_UP",
-            var="$mix",
-            members=[draw, skip],
-            stages=[[0], [1]],
-        )
+        group = legacy_group("Mix", "VK_UP", "$mix", [draw, skip], [[0], [1]])
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "mixed.ini"
             path.write_text(
@@ -194,7 +201,7 @@ class SimpleSkipTests(unittest.TestCase):
             )
             before = parse_ini(source)
             member = simple_skip("TextureOverrideSimpleSkipIB", "12345678")
-            group = Group("IB", "VK_UP", "$ib", [member], [[0]])
+            group = legacy_group("IB", "VK_UP", "$ib", [member], [[0]])
             source.write_bytes(
                 render_full_ini(before, [group], simple_skips=[member]).encode("utf-8")
             )
@@ -205,7 +212,7 @@ class SimpleSkipTests(unittest.TestCase):
 
     def test_second_render_replaces_managed_simple_skip_block(self) -> None:
         member = simple_skip("TextureOverrideSimpleSkipIB", "12345678")
-        group = Group("IB", "VK_UP", "$ib", [member], [[]])
+        group = legacy_group("IB", "VK_UP", "$ib", [member], [[]])
         first = render_full_ini(
             self._doc(["[TextureOverrideBody]", "hash = abcdef12"]),
             [group],
@@ -222,7 +229,7 @@ class SimpleSkipTests(unittest.TestCase):
 
     def test_section_name_conflicts_with_any_existing_section(self) -> None:
         member = simple_skip("TextureOverrideBody", "12345678")
-        group = Group("IB", "VK_UP", "$ib", [member], [[0]])
+        group = legacy_group("IB", "VK_UP", "$ib", [member], [[0]])
         with self.assertRaisesRegex(ValueError, "已有 Section 重复"):
             render_full_ini(
                 self._doc(["[TextureOverrideBody]", "hash = abcdef12"]),
@@ -232,7 +239,7 @@ class SimpleSkipTests(unittest.TestCase):
 
     def test_section_name_requires_fixed_textureoverride_prefix(self) -> None:
         member = simple_skip("ResourceSimpleSkipIB", "12345678")
-        group = Group("IB", "VK_UP", "$ib", [member], [[0]])
+        group = legacy_group("IB", "VK_UP", "$ib", [member], [[0]])
         with self.assertRaisesRegex(ValueError, "前缀必须是 TextureOverride"):
             render_full_ini(
                 self._doc(["[ResourceBody]", "filename = body.buf"]),
@@ -242,7 +249,7 @@ class SimpleSkipTests(unittest.TestCase):
 
     def test_section_name_requires_suffix_after_fixed_prefix(self) -> None:
         member = simple_skip("TextureOverride", "12345678")
-        group = Group("IB", "VK_UP", "$ib", [member], [[0]])
+        group = legacy_group("IB", "VK_UP", "$ib", [member], [[0]])
         with self.assertRaisesRegex(ValueError, "必须包含 TextureOverride 后缀"):
             render_full_ini(
                 self._doc(["[ResourceBody]", "filename = body.buf"]),
@@ -252,7 +259,7 @@ class SimpleSkipTests(unittest.TestCase):
 
     def test_section_name_rejects_tab_used_by_drag_payload(self) -> None:
         member = simple_skip("TextureOverride\tSimpleSkipIB", "12345678")
-        group = Group("IB", "VK_UP", "$ib", [member], [[0]])
+        group = legacy_group("IB", "VK_UP", "$ib", [member], [[0]])
         with self.assertRaisesRegex(ValueError, "Section 名无效"):
             render_full_ini(
                 self._doc(["[ResourceBody]", "filename = body.buf"]),
@@ -293,7 +300,7 @@ class SimpleSkipTests(unittest.TestCase):
 
         self.assertIsNotNone(loaded)
         groups, _fixed, simple_skips, _game, _fingerprint = loaded
-        self.assertEqual(simple_skips, groups[0].members)
+        self.assertEqual(simple_skips, groups[0].slots[0].members)
         text = render_full_ini(
             self._doc(["[TextureOverrideBody]", "hash = abcdef12"]),
             groups,
@@ -393,13 +400,14 @@ class SimpleSkipTests(unittest.TestCase):
 
         self.assertIsNotNone(loaded)
         groups, fixed_group, simple_skips, _game, _fingerprint = loaded
-        self.assertIsInstance(groups[0].members[0], DrawIndexedMember)
-        self.assertIsInstance(groups[0].members[1], SimpleSkipMember)
+        slot = groups[0].slots[0]
+        self.assertIsInstance(slot.members[0], DrawIndexedMember)
+        self.assertIsInstance(slot.members[1], SimpleSkipMember)
         self.assertIsInstance(fixed_group, FixedGroup)
         self.assertIsInstance(fixed_group.members[0], DrawIndexedMember)
         self.assertEqual(fixed_group.members[0].section, "TextureOverrideHead")
-        self.assertEqual(simple_skips, [groups[0].members[1]])
-        self.assertEqual(groups[0].stages, [[0, 1]])
+        self.assertEqual(simple_skips, [slot.members[1]])
+        self.assertEqual(slot.stages, [[0, 1]])
 
     def test_project_v2_writes_explicit_member_kinds(self) -> None:
         old_root = project._PROJECT_ROOT_DEFAULT
@@ -414,7 +422,7 @@ class SimpleSkipTests(unittest.TestCase):
                     raw_args="1, 2, 3",
                 )
                 skip = simple_skip("TextureOverrideSimpleSkipIB", "12345678")
-                group = Group("Mix", "VK_UP", "$mix", [draw, skip], [[0], [1]])
+                group = legacy_group("Mix", "VK_UP", "$mix", [draw, skip], [[0], [1]])
                 target = project.save_project(
                     ini_path,
                     "fingerprint",
@@ -451,7 +459,7 @@ class SimpleSkipTests(unittest.TestCase):
                 project._PROJECT_ROOT_DEFAULT = root / "data"
                 ini_path = root / "mod.ini"
                 member = simple_skip("TextureOverrideSimpleSkipIB", "12345678")
-                group = Group("IB", "VK_UP", "$ib", [member], [[0]])
+                group = legacy_group("IB", "VK_UP", "$ib", [member], [[0]])
                 project.save_project(
                     ini_path,
                     "fingerprint",
@@ -467,8 +475,8 @@ class SimpleSkipTests(unittest.TestCase):
         groups, fixed_group, simple_skips, game, fingerprint = loaded
         self.assertEqual(fixed_group, FixedGroup())
         self.assertEqual(simple_skips, [member])
-        self.assertEqual(groups[0].members, [member])
-        self.assertEqual(groups[0].stages, [[0]])
+        self.assertEqual(groups[0].slots[0].members, [member])
+        self.assertEqual(groups[0].slots[0].stages, [[0]])
         self.assertEqual(game, "auto")
         self.assertEqual(fingerprint, "fingerprint")
 
@@ -487,7 +495,7 @@ class SimpleSkipTests(unittest.TestCase):
 
     def test_simple_skip_cannot_be_fixed_and_group_managed(self) -> None:
         member = simple_skip("TextureOverrideSimpleSkipIB", "12345678")
-        group = Group("IB", "VK_UP", "$ib", [member], [[0]])
+        group = legacy_group("IB", "VK_UP", "$ib", [member], [[0]])
         with self.assertRaisesRegex(ValueError, "不能同时加入常显和切换组"):
             render_full_ini(
                 self._doc(["[TextureOverrideBody]", "hash = abcdef12"]),
@@ -542,7 +550,7 @@ class SimpleSkipTests(unittest.TestCase):
         state = AppState()
         member = simple_skip("TextureOverrideSimpleSkipIB", "12345678")
         state.set_simple_skips([member])
-        state.set_groups([Group("IB", "VK_UP", "$ib", [member], [[0]])])
+        state.set_groups([legacy_group("IB", "VK_UP", "$ib", [member], [[0]])])
 
         state.toggle_fixed_member(member)
 
@@ -557,14 +565,14 @@ class SimpleSkipTests(unittest.TestCase):
         )
 
         fixed_state = AppState()
-        fixed_state.set_groups([Group("Body", "VK_UP", "$body", [], [[]])])
+        fixed_state.set_groups([legacy_group("Body", "VK_UP", "$body", [], [[]])])
         self.assertTrue(fixed_state.toggle_fixed_member(member))
         self.assertIs(fixed_state.member_owner(member), fixed_state.fixed_group())
         self.assertFalse(fixed_state.add_member_to_current_group(member))
-        self.assertEqual(fixed_state.groups()[0].members, [])
+        self.assertEqual(fixed_state.groups()[0].slots[0].members, [])
 
         grouped_state = AppState()
-        group = Group("Body", "VK_UP", "$body", [], [[]])
+        group = legacy_group("Body", "VK_UP", "$body", [], [[]])
         grouped_state.set_groups([group])
         self.assertTrue(grouped_state.add_member_to_current_group(member))
         self.assertIs(grouped_state.member_owner(member), group)

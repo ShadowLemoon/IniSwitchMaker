@@ -1,6 +1,7 @@
 """切换组方案数据模型。"""
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 SIMPLE_SKIP_SECTION_PREFIX = "TextureOverride"
@@ -55,6 +56,13 @@ def same_member(left: SwitchMember, right: SwitchMember) -> bool:
     return False
 
 
+def member_identity(member: SwitchMember) -> tuple[str, ...]:
+    """返回成员的稳定身份键，用于跨挂载点匹配（与 same_member 同语义）。"""
+    if isinstance(member, DrawIndexedMember):
+        return ("drawindexed", member.section, member.label, member.raw_args)
+    return ("simple_skip", member.section.casefold(), member.hash)
+
+
 @dataclass
 class FixedGroup:
     """常显成员组；不生成变量、按键或档位。"""
@@ -63,23 +71,76 @@ class FixedGroup:
 
 
 @dataclass
-class Group:
-    """一个切换组：一个变量、一个按键、若干成员、若干档位。"""
+class StageSlot:
+    """一个挂载点：子组挂在父组某档位上的一份独立数据。
 
-    name: str
-    """组名，用户自取，例如 "胸甲"。"""
+    parent_slot / parent_stage 共同定位挂载位置（父组的 slots 索引与该
+    slot 下的档位）。根组恒有且仅有一个 slot，其 parent_slot / parent_stage
+    无意义（固定为 0）。
+    """
 
-    key: str
-    """按键，例如 "VK_UP"。"""
+    parent_slot: int = 0
+    """挂载的父组 slots 索引；根组固定为 0。"""
 
-    var: str
-    """变量名（带 $ 前缀），例如 "$chest"。"""
+    parent_stage: int = 0
+    """挂载的父组档位；根组固定为 0。"""
+
+    var: str = ""
+    """本挂载点独立的变量名（带 $ 前缀），例如 "$leg1"。"""
 
     members: list[SwitchMember] = field(default_factory=list)
-    """普通 drawindexed 成员或简单 IB 跳过成员。"""
+    """本挂载点的成员；子组仅能包含父档已勾选的成员。"""
 
     stages: list[list[int]] = field(default_factory=list)
-    """档位矩阵。stages[档位N] = members 中索引的列表。档 0 通常为空。"""
+    """本挂载点档位矩阵。stages[档位N] = members 中索引的列表。档 0 通常为空。"""
+
+
+@dataclass
+class Group:
+    """一个切换组：共享按键，多个挂载点，若干子组。"""
+
+    name: str
+    """组名，用户自取，例如 "腿部"。"""
+
+    key: str
+    """按键，例如 "VK_DOWN"。"""
 
     back: str = ""
     """可选的反向循环按键，例如 "VK_LEFT"；为空时不生成 back 行。"""
+
+    slots: list[StageSlot] = field(default_factory=list)
+    """本组的挂载点列表。根组恒 1 个；子组每挂一个父档就有一个。"""
+
+    children: list[Group] = field(default_factory=list)
+    """本组下的子组；子组通过自己的 slots 记录挂在本组哪个档位。"""
+
+
+# ---- 递归辅助 ----
+
+def iter_groups(root: Group) -> Iterator[Group]:
+    """前序遍历整棵组子树（含 root 自身）。"""
+    yield root
+    for child in root.children:
+        yield from iter_groups(child)
+
+
+def iter_slots(root: Group) -> Iterator[tuple[Group, int, StageSlot]]:
+    """遍历组子树的所有挂载点，产出 (所属组, slots 索引, slot)。"""
+    for slot_index, slot in enumerate(root.slots):
+        yield root, slot_index, slot
+    for child in root.children:
+        yield from iter_slots(child)
+
+
+def find_group_parent(root: Group, target: Group) -> tuple[Group, int] | None:
+    """返回 target 的直接父组及其在父组 children 中的索引。
+
+    target 是 root 自身时返回 None（root 没有父组）。
+    """
+    for index, child in enumerate(root.children):
+        if child is target:
+            return root, index
+        found = find_group_parent(child, target)
+        if found is not None:
+            return found
+    return None

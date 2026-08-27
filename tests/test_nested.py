@@ -1,0 +1,1005 @@
+"""嵌套切换组专项测试。
+
+覆盖计划「应有测试」中与嵌套相关的核心项：
+- 2×2 树 Writer 输出（Key condition、独立变量、直出块与子组块）
+- 直出成员判定（未接管直出一次、被接管不输出）
+- 不同挂载点不同档位数
+- condition 追加而非替换、三层路径
+- 混合深度
+- Key 命名由变量生成与原 INI 冲突
+- JSON slots/children 递归、旧格式兼容、非法挂载丢弃、var 补齐
+- 迁移递归
+- 归属：同链可重复、跨链互斥、候选池
+- 联动：删档解除/拦截、删父组拦截、级联清理、档位重排同步
+"""
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from app.core import project
+from app.core.ini_parser import parse_ini
+from app.core.ini_writer import (
+    group_key_section_conflicts,
+    render_full_ini,
+    slot_key_section_name,
+    slot_path_conditions,
+)
+from app.core.migrator import apply_migration, member_key, prepare_migration
+from app.core.preview import render_slot_at_path
+from app.models import (
+    DrawCall,
+    DrawIndexedMember,
+    FixedGroup,
+    Group,
+    IniDocument,
+    StageSlot,
+    SwitchMember,
+)
+
+
+def draw(section: str, label: str, raw_args: str) -> DrawIndexedMember:
+    return DrawIndexedMember(section=section, label=label, raw_args=raw_args)
+
+
+def make_doc(raw_lines: list[str], sections=None) -> IniDocument:
+    """与 parse_ini 等价：真实解析原始行，生成含 sections 的文档。"""
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / "sample.ini"
+        p.write_text("\n".join(raw_lines), encoding="utf-8")
+        doc = parse_ini(p)
+        if sections is not None:
+            doc.sections = dict(sections)
+        return doc
+
+
+def two_by_two_tree() -> tuple[Group, list[DrawIndexedMember]]:
+    """计划驱动场景 2×2 树：鞋(根) + 腿部(子组，两个挂载点)。"""
+    body = draw("TextureOverrideBody", "穿鞋身体 (10)", "1, 0, 0")
+    white = draw("TextureOverrideBody", "穿鞋身体-白丝 (11)", "2, 0, 0")
+    bare_leg = draw("TextureOverrideBody", "穿鞋身体-裸腿 (12)", "3, 0, 0")
+    bare = draw("TextureOverrideBody", "裸足身体 (13)", "4, 0, 0")
+    white2 = draw("TextureOverrideBody", "裸足身体-白丝 (14)", "5, 0, 0")
+    bare2 = draw("TextureOverrideBody", "裸足身体-裸腿 (15)", "6, 0, 0")
+
+    shoes = Group("鞋", "VK_UP")
+    shoes.slots = [
+        StageSlot(
+            var="$shoes",
+            members=[body, white, bare_leg, bare, white2, bare2],
+            stages=[[0, 1, 2], [3, 4, 5]],
+        )
+    ]
+    leg = Group("腿部", "VK_DOWN")
+    leg.slots = [
+        StageSlot(parent_slot=0, parent_stage=0, var="$leg1",
+                  members=[white, bare_leg], stages=[[0], [1]]),
+        StageSlot(parent_slot=0, parent_stage=1, var="$leg2",
+                  members=[white2, bare2], stages=[[0], [1]]),
+    ]
+    shoes.children = [leg]
+    return shoes, [body, white, bare_leg, bare, white2, bare2]
+
+
+BODY_INI = [
+    "[TextureOverrideBody]",
+    "hash = abcdef12",
+    "match_first_index = 0",
+    "; 穿鞋身体 (10)",
+    "drawindexed = 1, 0, 0",
+    "; 穿鞋身体-白丝 (11)",
+    "drawindexed = 2, 0, 0",
+    "; 穿鞋身体-裸腿 (12)",
+    "drawindexed = 3, 0, 0",
+    "; 裸足身体 (13)",
+    "drawindexed = 4, 0, 0",
+    "; 裸足身体-白丝 (14)",
+    "drawindexed = 5, 0, 0",
+    "; 裸足身体-裸腿 (15)",
+    "drawindexed = 6, 0, 0",
+    "",
+]
+
+
+class NestedWriterTests(unittest.TestCase):
+    def test_two_by_two_tree_renders_conditions_and_blocks(self) -> None:
+        shoes, _members = two_by_two_tree()
+        text = render_full_ini(make_doc(BODY_INI), [shoes])
+        normalized = text.replace("\r\n", "\n")
+
+        # 3 个 Key section：根无路径条件，子挂载点追加路径条件
+        self.assertIn("[Keyshoes]\ncondition = $active == 1", normalized)
+        self.assertIn("[Keyleg1]\ncondition = $active == 1 && $shoes == 0", normalized)
+        self.assertIn("[Keyleg2]\ncondition = $active == 1 && $shoes == 1", normalized)
+        # 变量声明全部存在
+        self.assertIn("global persist $shoes = 0", normalized)
+        self.assertIn("global persist $leg1 = 0", normalized)
+        self.assertIn("global persist $leg2 = 0", normalized)
+
+        # 直出成员：穿鞋身体 / 裸足身体 只在父档条件下输出一次
+        self.assertEqual(normalized.count("    ; 穿鞋身体 (10)"), 1)
+        self.assertEqual(normalized.count("    ; 裸足身体 (13)"), 1)
+        self.assertIn("if $shoes == 0\n    ; 穿鞋身体 (10)", normalized)
+        self.assertIn("if $shoes == 1\n    ; 裸足身体 (13)", normalized)
+
+        # 子组块：条件为路径 + 自身变量
+        self.assertIn(
+            "if $shoes == 0 && $leg1 == 0\n    ; 穿鞋身体-白丝 (11)\n"
+            "    drawindexed = 2, 0, 0\n"
+            "elif $shoes == 0 && $leg1 == 1\n    ; 穿鞋身体-裸腿 (12)\n"
+            "    drawindexed = 3, 0, 0\n"
+            "endif",
+            normalized,
+        )
+        self.assertIn(
+            "if $shoes == 1 && $leg2 == 0\n    ; 裸足身体-白丝 (14)\n"
+            "    drawindexed = 5, 0, 0\n"
+            "elif $shoes == 1 && $leg2 == 1\n    ; 裸足身体-裸腿 (15)\n"
+            "    drawindexed = 6, 0, 0\n"
+            "endif",
+            normalized,
+        )
+        # 被接管的成员不会在父档重复输出
+        self.assertNotIn("if $shoes == 0\n    ; 穿鞋身体-白丝 (11)", normalized)
+        self.assertNotIn("if $shoes == 0\n    ; 穿鞋身体-裸腿 (12)", normalized)
+
+    def test_direct_members_only_once_when_not_taken_over(self) -> None:
+        body = draw("TextureOverrideBody", "身体 (10)", "1, 0, 0")
+        hat = draw("TextureOverrideBody", "帽子 (20)", "7, 0, 0")
+        shoes = Group("鞋", "VK_UP")
+        shoes.slots = [StageSlot(var="$shoes", members=[body, hat], stages=[[0, 1], []])]
+        leg = Group("腿", "VK_DOWN")
+        leg.slots = [StageSlot(parent_slot=0, parent_stage=0, var="$leg1",
+                               members=[body], stages=[[0]])]
+        shoes.children = [leg]
+        raw = [
+            "[TextureOverrideBody]", "hash = abc",
+            "; 身体 (10)", "drawindexed = 1, 0, 0",
+            "; 帽子 (20)", "drawindexed = 7, 0, 0", "",
+        ]
+        text = render_full_ini(make_doc(raw), [shoes])
+        normalized = text.replace("\r\n", "\n")
+        # hat 未被子组接管 → 直出一次；body 被接管 → 由子组输出
+        self.assertEqual(normalized.count("    ; 帽子 (20)"), 1)
+        self.assertIn("if $shoes == 0\n    ; 帽子 (20)", normalized)
+        self.assertEqual(normalized.count("    ; 身体 (10)"), 1)
+        self.assertIn("if $shoes == 0 && $leg1 == 0\n    ; 身体 (10)", normalized)
+        self.assertNotIn("if $shoes == 0\n    ; 身体 (10)", normalized)
+
+    def test_mount_points_may_have_different_stage_counts(self) -> None:
+        body = draw("TextureOverrideBody", "身体 (10)", "1, 0, 0")
+        a = draw("TextureOverrideBody", "A (11)", "2, 0, 0")
+        b = draw("TextureOverrideBody", "B (12)", "3, 0, 0")
+        c = draw("TextureOverrideBody", "C (13)", "4, 0, 0")
+        d = draw("TextureOverrideBody", "D (14)", "5, 0, 0")
+        shoes = Group("鞋", "VK_UP")
+        shoes.slots = [StageSlot(var="$shoes", members=[body, a, b, c, d],
+                                 stages=[[0, 1, 2, 3, 4], []] )]
+        leg = Group("腿", "VK_DOWN")
+        # 穿鞋档 4 档、裸足档 3 档
+        leg.slots = [
+            StageSlot(parent_slot=0, parent_stage=0, var="$legShoes",
+                      members=[a, b, c, d], stages=[[0], [1], [2], [3]]),
+            StageSlot(parent_slot=0, parent_stage=1, var="$legBare",
+                      members=[a, b, c], stages=[[0], [1], [2]]),
+        ]
+        shoes.children = [leg]
+        raw = [
+            "[TextureOverrideBody]", "hash = abc",
+            "; 身体 (10)", "drawindexed = 1, 0, 0",
+            "; A (11)", "drawindexed = 2, 0, 0",
+            "; B (12)", "drawindexed = 3, 0, 0",
+            "; C (13)", "drawindexed = 4, 0, 0",
+            "; D (14)", "drawindexed = 5, 0, 0", "",
+        ]
+        text = render_full_ini(make_doc(raw), [shoes])
+        normalized = text.replace("\r\n", "\n")
+        self.assertIn("$legShoes = 0,1,2,3", normalized)
+        self.assertIn("$legBare = 0,1,2", normalized)
+        self.assertIn("if $shoes == 0 && $legShoes == 3", normalized)
+        # 裸足挂载点没有第 4 档
+        self.assertNotIn("if $shoes == 0 && $legBare == 3", normalized)
+
+    def test_three_level_nesting_accumulates_path_condition(self) -> None:
+        body = draw("TextureOverrideBody", "身体 (10)", "1, 0, 0")
+        leg = draw("TextureOverrideBody", "腿 (11)", "2, 0, 0")
+        sock = draw("TextureOverrideBody", "袜 (12)", "3, 0, 0")
+        shoes = Group("鞋", "VK_UP")
+        shoes.slots = [StageSlot(var="$shoes", members=[body, leg, sock],
+                                 stages=[[0, 1, 2], []])]
+        leg_group = Group("腿", "VK_DOWN")
+        leg_group.slots = [
+            StageSlot(parent_slot=0, parent_stage=0, var="$leg1",
+                      members=[leg, sock], stages=[[0, 1], []]),
+        ]
+        sock_group = Group("袜", "VK_LEFT")
+        sock_group.slots = [
+            StageSlot(parent_slot=0, parent_stage=1, var="$sock1",
+                      members=[sock], stages=[[0]]),
+        ]
+        leg_group.children = [sock_group]
+        shoes.children = [leg_group]
+        raw = [
+            "[TextureOverrideBody]", "hash = abc",
+            "; 身体 (10)", "drawindexed = 1, 0, 0",
+            "; 腿 (11)", "drawindexed = 2, 0, 0",
+            "; 袜 (12)", "drawindexed = 3, 0, 0", "",
+        ]
+        text = render_full_ini(make_doc(raw), [shoes])
+        normalized = text.replace("\r\n", "\n")
+        self.assertIn(
+            "[Keysock1]\ncondition = $active == 1 && $shoes == 0 && $leg1 == 1",
+            normalized,
+        )
+        self.assertIn(
+            "if $shoes == 0 && $leg1 == 1 && $sock1 == 0\n    ; 袜 (12)",
+            normalized,
+        )
+
+    def test_mixed_depth_unmounted_stage_keeps_single_condition(self) -> None:
+        body = draw("TextureOverrideBody", "身体 (10)", "1, 0, 0")
+        white = draw("TextureOverrideBody", "白丝 (11)", "2, 0, 0")
+        bare = draw("TextureOverrideBody", "裸足 (12)", "3, 0, 0")
+        shoes = Group("鞋", "VK_UP")
+        shoes.slots = [StageSlot(var="$shoes", members=[body, white, bare],
+                                 stages=[[0, 1], [2]])]
+        leg = Group("腿", "VK_DOWN")
+        leg.slots = [StageSlot(parent_slot=0, parent_stage=0, var="$leg1",
+                               members=[white], stages=[[0]])]
+        shoes.children = [leg]
+        raw = [
+            "[TextureOverrideBody]", "hash = abc",
+            "; 身体 (10)", "drawindexed = 1, 0, 0",
+            "; 白丝 (11)", "drawindexed = 2, 0, 0",
+            "; 裸足 (12)", "drawindexed = 3, 0, 0", "",
+        ]
+        text = render_full_ini(make_doc(raw), [shoes])
+        normalized = text.replace("\r\n", "\n")
+        # 档 0 有子组（直出 + 子组块），档 1 无子组（单条件直出）
+        self.assertIn("if $shoes == 0\n    ; 身体 (10)", normalized)
+        self.assertIn("if $shoes == 0 && $leg1 == 0\n    ; 白丝 (11)", normalized)
+        self.assertIn("if $shoes == 1\n    ; 裸足 (12)", normalized)
+
+    def test_key_section_conflict_with_source_ini_at_slot_granularity(self) -> None:
+        shoes = Group("鞋", "VK_UP")
+        shoes.slots = [StageSlot(var="$shoes", stages=[[]])]
+        leg = Group("腿", "VK_DOWN")
+        leg.slots = [StageSlot(parent_slot=0, parent_stage=0, var="$leg1", stages=[[]])]
+        shoes.children = [leg]
+        self.assertEqual(slot_key_section_name(leg.slots[0]), "Keyleg1")
+        doc = make_doc(["[Keyleg1]", "key = VK_F1"])
+        self.assertEqual(
+            group_key_section_conflicts([shoes], ("Keyleg1",)),
+            {(id(leg), 0): "Keyleg1"},
+        )
+        with self.assertRaisesRegex(ValueError, r"\[Keyleg1\]"):
+            render_full_ini(doc, [shoes])
+
+    def test_two_slots_same_var_conflict_reported(self) -> None:
+        shoes = Group("鞋", "VK_UP")
+        shoes.slots = [StageSlot(var="$shoes", stages=[[]])]
+        leg = Group("腿", "VK_DOWN")
+        leg.slots = [
+            StageSlot(parent_slot=0, parent_stage=0, var="$leg1", stages=[[]]),
+            StageSlot(parent_slot=0, parent_stage=1, var="$leg1", stages=[[]]),
+        ]
+        shoes.children = [leg]
+        conflicts = group_key_section_conflicts([shoes])
+        # 两个挂载点同名 Key → 冲突（同组内也会被检出）
+        self.assertEqual(
+            conflicts,
+            {(id(leg), 0): "Keyleg1", (id(leg), 1): "Keyleg1"},
+        )
+
+    def test_simple_skip_in_nested_mount_uses_path_condition(self) -> None:
+        from app.models import SimpleSkipMember
+        body = draw("TextureOverrideBody", "身体 (10)", "1, 0, 0")
+        skip = SimpleSkipMember(section="TextureOverrideSkipIB", hash="12345678")
+        shoes = Group("鞋", "VK_UP")
+        shoes.slots = [StageSlot(var="$shoes", members=[body, skip],
+                                 stages=[[0, 1], [0, 1]])]
+        leg = Group("腿", "VK_DOWN")
+        leg.slots = [
+            StageSlot(parent_slot=0, parent_stage=0, var="$leg1",
+                      members=[skip], stages=[[0], [0], []]),
+        ]
+        shoes.children = [leg]
+        raw = [
+            "[TextureOverrideBody]", "hash = abc",
+            "; 身体 (10)", "drawindexed = 1, 0, 0", "",
+        ]
+        text = render_full_ini(make_doc(raw), [shoes],
+                               simple_skips=[skip])
+        normalized = text.replace("\r\n", "\n")
+        # 简单跳过块条件必须带路径前缀：挂在鞋档 0 下，skip 在 leg1 档 2 未勾选
+        self.assertIn("if $shoes == 0 && $leg1 == 2\n    handling = skip", normalized)
+        # 只有一个简单跳过块（父档所有档位都勾选了 skip，不生成块）
+        self.assertEqual(normalized.count("; ISWM BEGIN SIMPLE SKIP"), 1)
+
+    def test_slot_path_conditions_map(self) -> None:
+        shoes, _members = two_by_two_tree()
+        paths = slot_path_conditions([shoes])
+        self.assertEqual(paths[(id(shoes), 0)], "")
+        leg = shoes.children[0]
+        self.assertEqual(paths[(id(leg), 0)], "$shoes == 0")
+        self.assertEqual(paths[(id(leg), 1)], "$shoes == 1")
+
+
+class NestedProjectTests(unittest.TestCase):
+    def test_project_round_trip_preserves_slots_and_children(self) -> None:
+        shoes, _members = two_by_two_tree()
+        old_root = project._PROJECT_ROOT_DEFAULT
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                project._PROJECT_ROOT_DEFAULT = Path(td) / "projects"
+                ini_path = Path(td) / "sample.ini"
+                project.save_project(ini_path, "fp", [shoes])
+                loaded = project.load_project(ini_path)
+        finally:
+            project._PROJECT_ROOT_DEFAULT = old_root
+        self.assertIsNotNone(loaded)
+        groups, *_ = loaded
+        self.assertEqual(len(groups), 1)
+        root = groups[0]
+        self.assertEqual(root.name, "鞋")
+        self.assertEqual(len(root.slots), 1)
+        self.assertEqual(root.slots[0].var, "$shoes")
+        self.assertEqual(len(root.children), 1)
+        leg = root.children[0]
+        self.assertEqual(leg.name, "腿部")
+        self.assertEqual(len(leg.slots), 2)
+        self.assertEqual(leg.slots[0].parent_stage, 0)
+        self.assertEqual(leg.slots[1].parent_stage, 1)
+        self.assertEqual(leg.slots[0].var, "$leg1")
+        self.assertEqual(leg.slots[1].var, "$leg2")
+
+    def test_legacy_flat_format_loads_as_single_slot(self) -> None:
+        old_root = project._PROJECT_ROOT_DEFAULT
+        target = None
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                project._PROJECT_ROOT_DEFAULT = Path(td) / "data"
+                ini_path = Path(td) / "mod.ini"
+                target = project.project_path_for(ini_path)
+                target.write_text(
+                    """{
+  "groups": [{
+    "name": "Body",
+    "var": "$body",
+    "key": "VK_RIGHT",
+    "stages": [[0]],
+    "members": [{
+      "kind": "drawindexed",
+      "section": "TextureOverrideBody",
+      "label": "Body (10)",
+      "raw_args": "1, 0, 0"
+    }]
+  }],
+  "fixed_members": [],
+  "game": "auto",
+  "parts_fingerprint": "fp"
+}""",
+                    encoding="utf-8",
+                )
+                loaded = project.load_project(ini_path)
+        finally:
+            project._PROJECT_ROOT_DEFAULT = old_root
+        self.assertIsNotNone(loaded)
+        groups, *_ = loaded
+        self.assertEqual(len(groups[0].slots), 1)
+        self.assertEqual(groups[0].slots[0].var, "$body")
+        self.assertEqual(groups[0].slots[0].members[0].label, "Body (10)")
+
+    def test_flat_single_slot_still_written_in_legacy_shape(self) -> None:
+        group = Group("Body", "VK_RIGHT")
+        group.slots = [StageSlot(var="$body", members=[], stages=[[]])]
+        old_root = project._PROJECT_ROOT_DEFAULT
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                project._PROJECT_ROOT_DEFAULT = Path(td) / "data"
+                ini_path = Path(td) / "mod.ini"
+                target = project.save_project(ini_path, "fp", [group])
+                payload = json.loads(target.read_text(encoding="utf-8"))
+        finally:
+            project._PROJECT_ROOT_DEFAULT = old_root
+        self.assertIn("var", payload["groups"][0])
+        self.assertNotIn("slots", payload["groups"][0])
+
+    def test_invalid_parent_stage_is_dropped_on_load(self) -> None:
+        old_root = project._PROJECT_ROOT_DEFAULT
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                project._PROJECT_ROOT_DEFAULT = Path(td) / "data"
+                ini_path = Path(td) / "mod.ini"
+                target = project.project_path_for(ini_path)
+                target.write_text(
+                    """{
+  "groups": [{
+    "name": "Root",
+    "key": "VK_UP",
+    "slots": [{"var": "$shoes", "stages": [[0]], "members": []}],
+    "children": [{
+      "name": "Leg",
+      "key": "VK_DOWN",
+      "slots": [
+        {"parent_slot": 0, "parent_stage": 0, "var": "$leg1", "stages": [[0]], "members": []},
+        {"parent_slot": 9, "parent_stage": 1, "var": "$leg2", "stages": [[0]], "members": []},
+        {"parent_slot": 0, "parent_stage": 0, "var": "$legdup", "stages": [[0]], "members": []}
+      ]
+    }]
+  }],
+  "fixed_members": [],
+  "game": "auto",
+  "parts_fingerprint": "fp"
+}""",
+                    encoding="utf-8",
+                )
+                loaded = project.load_project(ini_path)
+        finally:
+            project._PROJECT_ROOT_DEFAULT = old_root
+        self.assertIsNotNone(loaded)
+        groups, *_ = loaded
+        leg = groups[0].children[0]
+        # 越界的 parent_slot=9 被丢弃；重复挂载 (0,0) 的 $legdup 被丢弃
+        self.assertEqual(len(leg.slots), 1)
+        self.assertEqual(leg.slots[0].var, "$leg1")
+
+    def test_missing_duplicated_var_filled_with_unique_names(self) -> None:
+        old_root = project._PROJECT_ROOT_DEFAULT
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                project._PROJECT_ROOT_DEFAULT = Path(td) / "data"
+                ini_path = Path(td) / "mod.ini"
+                target = project.project_path_for(ini_path)
+                target.write_text(
+                    """{
+  "groups": [{
+    "name": "Root",
+    "key": "VK_UP",
+    "slots": [{"var": "$shoes", "stages": [[0]], "members": []}],
+    "children": [{
+      "name": "Leg",
+      "key": "VK_DOWN",
+      "slots": [
+        {"parent_slot": 0, "parent_stage": 0, "var": "$leg1", "stages": [[0]], "members": []},
+        {"parent_slot": 0, "parent_stage": 1, "var": "$leg1", "stages": [[0]], "members": []},
+        {"parent_slot": 0, "parent_stage": 2, "var": "", "stages": [[0]], "members": []}
+      ]
+    }]
+  }],
+  "fixed_members": [],
+  "game": "auto",
+  "parts_fingerprint": "fp"
+}""",
+                    encoding="utf-8",
+                )
+                loaded = project.load_project(ini_path)
+        finally:
+            project._PROJECT_ROOT_DEFAULT = old_root
+        self.assertIsNotNone(loaded)
+        groups, *_ = loaded
+        leg = groups[0].children[0]
+        vars_ = [s.var for s in leg.slots]
+        self.assertEqual(len(set(vars_)), len(vars_))
+        self.assertEqual(vars_[0], "$leg1")
+        self.assertIn("$leg1", vars_)
+        self.assertTrue(all(v.startswith("$") for v in vars_))
+
+
+class NestedMigrationTests(unittest.TestCase):
+    def test_migration_applies_recursively_to_slots_and_children(self) -> None:
+        old = draw("TextureOverrideBody", "身体 (10)", "1, 0, 0")
+        new = draw("TextureOverrideBody", "身体 (10)", "9, 0, 0")
+        shoes = Group("鞋", "VK_UP")
+        shoes.slots = [StageSlot(var="$shoes", members=[old], stages=[[0]])]
+        leg = Group("腿", "VK_DOWN")
+        leg.slots = [StageSlot(parent_slot=0, parent_stage=0, var="$leg1",
+                               members=[old], stages=[[0]])]
+        shoes.children = [leg]
+        result = apply_migration([shoes], FixedGroup(), {member_key(old): new})
+        root = result.groups[0]
+        self.assertEqual(root.slots[0].members[0].raw_args, "9, 0, 0")
+        self.assertEqual(root.slots[0].stages, [[0]])
+        child = root.children[0]
+        self.assertEqual(child.slots[0].members[0].raw_args, "9, 0, 0")
+        self.assertEqual(child.slots[0].parent_stage, 0)
+        self.assertEqual(child.slots[0].var, "$leg1")
+
+    def test_migration_preparation_covers_nested_members(self) -> None:
+        old = draw("TextureOverrideBody", "身体 (10)", "1, 0, 0")
+        new = draw("TextureOverrideBody", "身体 (10)", "9, 0, 0")
+        leg = Group("腿", "VK_DOWN")
+        leg.slots = [StageSlot(parent_slot=0, parent_stage=0, var="$leg1",
+                               members=[old], stages=[[0]])]
+        prep = prepare_migration(
+            make_doc([], {"TextureOverrideBody": [
+                DrawCall("TextureOverrideBody", 0, new.label, new.raw_args, 1, False),
+            ]}),
+            [leg], FixedGroup(),
+        )
+        self.assertIn(member_key(old), prep.resolved)
+
+
+class NestedStateTests(unittest.TestCase):
+    def setUp(self) -> None:
+        from app.ui.state import AppState
+        self.state = AppState()
+        self.body = draw("TextureOverrideBody", "身体 (10)", "1, 0, 0")
+        self.hat = draw("TextureOverrideBody", "帽子 (20)", "2, 0, 0")
+        self.shoes = Group("鞋", "VK_UP")
+        self.shoes.slots = [
+            StageSlot(var="$shoes", members=[self.body, self.hat], stages=[[0, 1], []])
+        ]
+        self.state.set_groups([self.shoes])
+
+    def test_same_chain_member_can_repeat_and_cross_chain_rejected(self) -> None:
+        # 鞋组根挂载点：档 0 和档 1 都勾选了 body（候选池）
+        self.shoes.slots[0].members = [self.body]
+        self.shoes.slots[0].stages = [[0], [0]]
+        leg = Group("腿", "VK_DOWN")
+        leg.slots = [StageSlot(parent_slot=0, parent_stage=0, var="$leg1")]
+        self.shoes.children.append(leg)
+        # 同链：父档勾选后，子组（挂档 0）可再次加入同一成员
+        self.state.set_current_group_ref(leg)
+        self.assertTrue(self.state.add_member_to_current_group(self.body))
+        # 跨链：另一子组挂档 1，候选池同样有 body，但跨链必须拒绝
+        leg2 = Group("腿2", "VK_LEFT")
+        leg2.slots = [StageSlot(parent_slot=0, parent_stage=1, var="$leg2")]
+        self.shoes.children.append(leg2)
+        self.state.set_current_group_ref(leg2)
+        self.assertFalse(self.state.add_member_to_current_group(self.body))
+
+    def test_candidate_pool_restricts_child_mount_members(self) -> None:
+        # 父档 0 只勾选 body，hat 未勾选 → 子组候选池只有 body
+        self.shoes.slots[0].members = [self.body, self.hat]
+        self.shoes.slots[0].stages = [[0], [1]]
+        leg = Group("腿", "VK_DOWN")
+        leg.slots = [StageSlot(parent_slot=0, parent_stage=0, var="$leg1")]
+        self.shoes.children.append(leg)
+        self.state.set_current_group_ref(leg)
+        candidates = self.state.candidate_members()
+        self.assertEqual([m.label for m in candidates], ["身体 (10)"])
+        self.assertTrue(self.state.add_member_to_current_group(self.body))
+        self.assertFalse(self.state.add_member_to_current_group(self.hat))
+
+    def test_empty_stage_cannot_create_mount_point(self) -> None:
+        leg = Group("腿", "VK_DOWN")
+        leg.slots = [StageSlot(parent_slot=0, parent_stage=0, var="$leg1", members=[],
+                               stages=[[]])]
+        self.shoes.children.append(leg)
+        self.state.set_current_group_ref(leg)
+        # 档位 1 是空档（stages[1] = []）→ 不能挂载
+        self.assertFalse(self.state.add_slot_to_current_group(1))
+
+    def test_delete_parent_stage_detaches_or_blocks_per_rules(self) -> None:
+        leg = Group("腿", "VK_DOWN")
+        leg.slots = [
+            StageSlot(parent_slot=0, parent_stage=0, var="$leg1", members=[], stages=[[]]),
+            StageSlot(parent_slot=0, parent_stage=1, var="$leg2", members=[], stages=[[]]),
+        ]
+        self.shoes.children.append(leg)
+        self.state.set_current_group_ref(self.shoes)
+        self.state._current_slot = 0
+        # 删除档 0：子组还有其他挂载点 → 允许，解除挂载
+        ok, _msg = self.state.delete_stage_with_rules(0)
+        self.assertTrue(ok)
+        # 现在 leg 只剩 parent_stage=1 的挂载点，且已平移
+        self.assertEqual(len(leg.slots), 1)
+        self.assertEqual(leg.slots[0].parent_stage, 0)
+        # 删除最后挂载点的档 0：子组最后一个挂载点 → 禁止
+        ok, msg = self.state.delete_stage_with_rules(0)
+        self.assertFalse(ok)
+        self.assertIn("最后一个挂载点", msg)
+
+    def test_delete_parent_group_with_children_is_blocked(self) -> None:
+        leg = Group("腿", "VK_DOWN")
+        self.shoes.children.append(leg)
+        ok, msg = self.state.remove_group_with_rules(0)
+        self.assertFalse(ok)
+        self.assertIn("请先删除子组", msg)
+
+    def test_delete_fixed_member_cascades_to_child_mounts(self) -> None:
+        leg = Group("腿", "VK_DOWN")
+        leg.slots = [
+            StageSlot(parent_slot=0, parent_stage=0, var="$leg1",
+                      members=[self.body], stages=[[0]])
+        ]
+        self.shoes.children.append(leg)
+        self.state.set_current_group_ref(self.shoes)
+        self.state._current_slot = 0
+        ok, msg = self.state.delete_member_from_current_slot(0)
+        self.assertTrue(ok)
+        self.assertIn("级联移除", msg)
+        self.assertEqual(leg.slots[0].members, [])
+        self.assertEqual(leg.slots[0].stages, [[]])
+
+    def test_stage_add_remove_affects_only_current_mount_point(self) -> None:
+        leg = Group("腿", "VK_DOWN")
+        leg.slots = [
+            StageSlot(parent_slot=0, parent_stage=0, var="$leg1", members=[], stages=[[]]),
+            StageSlot(parent_slot=0, parent_stage=1, var="$leg2", members=[], stages=[[]]),
+        ]
+        self.shoes.children.append(leg)
+        self.state.set_current_group_ref(leg)
+        self.state._current_slot = 0
+        self.state.add_stage_to_current_slot()
+        self.assertEqual(len(leg.slots[0].stages), 2)
+        self.assertEqual(len(leg.slots[1].stages), 1)
+        self.state.move_stage_in_current_slot(0, 1)
+        self.assertEqual(len(leg.slots[0].stages), 2)
+        self.assertEqual(len(leg.slots[1].stages), 1)
+
+    def test_member_owner_returns_first_group_on_chain(self) -> None:
+        leg = Group("腿", "VK_DOWN")
+        leg.slots = [StageSlot(parent_slot=0, parent_stage=0, var="$leg1",
+                               members=[self.body], stages=[[0]])]
+        self.shoes.children.append(leg)
+        owner = self.state.member_owner(self.body)
+        self.assertIs(owner, self.shoes)
+
+
+class NestedPreviewTests(unittest.TestCase):
+    def test_preview_matches_writer_for_nested_tree(self) -> None:
+        shoes, _members = two_by_two_tree()
+        leg = shoes.children[0]
+        snippet = render_slot_at_path(leg, leg.slots[0], "$shoes == 0")
+        full = render_full_ini(make_doc(BODY_INI), [shoes])
+        normalized_full = full.replace("\r\n", "\n")
+        # 预览的 Key 条件与 writer 一致
+        self.assertIn("[Keyleg1]", snippet)
+        self.assertIn("condition = $active == 1 && $shoes == 0", snippet)
+        self.assertIn("type = cycle", snippet)
+        self.assertIn("if $shoes == 0 && $leg1 == 0", snippet)
+        # writer 中对应的子组块也存在
+        self.assertIn("if $shoes == 0 && $leg1 == 0", normalized_full)
+
+
+class NestedQtTests(unittest.TestCase):
+    """Qt 离屏：挂载点切换标签、左栏候选池过滤后空 Section 隐藏。"""
+
+    def test_parts_pool_filters_sections_by_child_mount_candidates(self) -> None:
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from app.ui.parts_pool import PartsPool
+        from app.ui.state import AppState
+
+        _app = QApplication.instance() or QApplication([])
+        body = draw("TextureOverrideBody", "身体 (10)", "1, 0, 0")
+        hat = draw("TextureOverrideHat", "帽子 (20)", "2, 0, 0")
+        shoes = Group("鞋", "VK_UP")
+        shoes.slots = [StageSlot(var="$shoes", members=[body, hat],
+                                 stages=[[0], [1]])]
+        leg = Group("腿", "VK_DOWN")
+        leg.slots = [StageSlot(parent_slot=0, parent_stage=0, var="$leg1",
+                               members=[body], stages=[[0]])]
+        shoes.children.append(leg)
+
+        sections = {
+            "TextureOverrideBody": [
+                DrawCall("TextureOverrideBody", 0, "身体 (10)", "1, 0, 0", 1, False),
+            ],
+            "TextureOverrideHat": [
+                DrawCall("TextureOverrideHat", 0, "帽子 (20)", "2, 0, 0", 1, False),
+            ],
+        }
+        doc = IniDocument(
+            path=Path("sample.ini"), encoding="utf-8", line_ending="\n",
+            raw_lines=["[TextureOverrideBody]", "hash = abc", ""],
+            sections=sections,
+        )
+        state = AppState()
+        pool = PartsPool(state)
+        pool.show()
+        state.set_document(doc)
+        state.set_groups([shoes])
+        _app.processEvents()
+
+        # 根挂载点：两个 section 都显示
+        self.assertFalse(pool._section_headers["TextureOverrideHat"].isHidden())
+
+        # 选中子组挂载点：候选池只有 Body（父档 0 只勾了 body）→ Hat 节隐藏
+        state.set_current_group_ref(leg)
+        _app.processEvents()
+        self.assertTrue(pool._section_headers["TextureOverrideHat"].isHidden())
+        self.assertFalse(pool._section_headers["TextureOverrideBody"].isHidden())
+
+        # 切回根组：Hat 节恢复显示
+        state.set_current_group_ref(shoes)
+        _app.processEvents()
+        self.assertFalse(pool._section_headers["TextureOverrideHat"].isHidden())
+
+    def test_non_candidate_items_are_disabled_in_child_mount(self) -> None:
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+        from app.ui.parts_pool import PartsPool
+        from app.ui.state import AppState
+
+        _app = QApplication.instance() or QApplication([])
+        body = draw("TextureOverrideBody", "身体 (10)", "1, 0, 0")
+        hat = draw("TextureOverrideHat", "帽子 (20)", "2, 0, 0")
+        shoes = Group("鞋", "VK_UP")
+        shoes.slots = [StageSlot(var="$shoes", members=[body, hat],
+                                 stages=[[0], [1]])]
+        leg = Group("腿", "VK_DOWN")
+        # 子组尚未添加成员：候选但未加入时应可拖
+        leg.slots = [StageSlot(parent_slot=0, parent_stage=0, var="$leg1")]
+        shoes.children.append(leg)
+
+        sections = {
+            "TextureOverrideBody": [
+                DrawCall("TextureOverrideBody", 0, "身体 (10)", "1, 0, 0", 1, False),
+            ],
+            "TextureOverrideHat": [
+                DrawCall("TextureOverrideHat", 0, "帽子 (20)", "2, 0, 0", 1, False),
+            ],
+        }
+        doc = IniDocument(
+            path=Path("sample.ini"), encoding="utf-8", line_ending="\n",
+            raw_lines=["[TextureOverrideBody]", "hash = abc", ""],
+            sections=sections,
+        )
+        state = AppState()
+        pool = PartsPool(state)
+        pool.show()
+        state.set_document(doc)
+        state.set_groups([shoes])
+        _app.processEvents()
+
+        # 根组挂载点：body 已在根成员里 → 已管理禁拖
+        body_item = pool._section_lists["TextureOverrideBody"].item(0)
+        self.assertFalse(body_item.flags() & Qt.ItemIsDragEnabled)
+        self.assertTrue(state.is_managed_in_current_mount(body))
+
+        # 选中子组挂载点：body 是候选且未加入子组 → 恢复可拖；hat 非候选 → 禁拖
+        state.set_current_group_ref(leg)
+        _app.processEvents()
+        body_item = pool._section_lists["TextureOverrideBody"].item(0)
+        hat_item = pool._section_lists["TextureOverrideHat"].item(0)
+        self.assertTrue(body_item.flags() & Qt.ItemIsDragEnabled)
+        self.assertFalse(hat_item.flags() & Qt.ItemIsDragEnabled)
+        self.assertTrue(hat_item.toolTip())
+
+    def test_switching_mount_point_refreshes_pool_and_matrix(self) -> None:
+        """点挂载点标签切换时，左栏候选池过滤与档位矩阵同步刷新。"""
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from app.ui.parts_pool import PartsPool
+        from app.ui.stage_matrix import StageMatrix
+        from app.ui.state import AppState
+
+        _app = QApplication.instance() or QApplication([])
+        body = draw("TextureOverrideBody", "身体 (10)", "1, 0, 0")
+        hat = draw("TextureOverrideHat", "帽子 (20)", "2, 0, 0")
+        shoes = Group("鞋", "VK_UP")
+        shoes.slots = [StageSlot(var="$shoes", members=[body, hat],
+                                 stages=[[0], [1]])]
+        leg = Group("腿", "VK_DOWN")
+        leg.slots = [
+            StageSlot(parent_slot=0, parent_stage=0, var="$leg1",
+                      members=[body], stages=[[0]]),
+            StageSlot(parent_slot=0, parent_stage=1, var="$leg2",
+                      members=[hat], stages=[[0]]),
+        ]
+        shoes.children.append(leg)
+        sections = {
+            "TextureOverrideBody": [
+                DrawCall("TextureOverrideBody", 0, "身体 (10)", "1, 0, 0", 1, False),
+            ],
+            "TextureOverrideHat": [
+                DrawCall("TextureOverrideHat", 0, "帽子 (20)", "2, 0, 0", 1, False),
+            ],
+        }
+        doc = IniDocument(
+            path=Path("sample.ini"), encoding="utf-8", line_ending="\n",
+            raw_lines=["[TextureOverrideBody]", "hash = abc", ""],
+            sections=sections,
+        )
+        state = AppState()
+        pool = PartsPool(state)
+        matrix = StageMatrix(state)
+        pool.show()
+        matrix.show()
+        state.set_document(doc)
+        _app.processEvents()
+        state.set_groups([shoes])
+        _app.processEvents()
+        state.set_current_group_ref(leg)
+        _app.processEvents()
+
+        # 挂载点 0（parent_stage=0）：候选池只有 body → Hat 节隐藏
+        self.assertFalse(pool._section_headers["TextureOverrideBody"].isHidden())
+        self.assertTrue(pool._section_headers["TextureOverrideHat"].isHidden())
+
+        # 模拟点击挂载点标签切到挂载点 1
+        buttons = matrix._slot_buttons()
+        self.assertEqual(len(buttons), 2)
+        buttons[1].click()
+        _app.processEvents()
+
+        # 挂载点 1（parent_stage=1）：候选池只有 hat → Body 节隐藏、Hat 节显示
+        self.assertTrue(pool._section_headers["TextureOverrideBody"].isHidden())
+        self.assertFalse(pool._section_headers["TextureOverrideHat"].isHidden())
+        # 表格刷新为当前挂载点的成员
+        self.assertEqual(matrix.table.rowCount(), 2)  # 1 标题行 + 1 成员行
+
+    def test_child_mount_filter_hides_item_rows_not_just_sections(self) -> None:
+        """子挂载点下：节内非候选条目直接隐藏（整条隐藏，不是置灰）。"""
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from app.ui.parts_pool import PartsPool
+        from app.ui.state import AppState
+
+        _app = QApplication.instance() or QApplication([])
+        body = draw("TextureOverrideBody", "身体 (10)", "1, 0, 0")
+        hat = draw("TextureOverrideHat", "帽子 (20)", "2, 0, 0")
+        shoes = Group("鞋", "VK_UP")
+        shoes.slots = [StageSlot(var="$shoes", members=[body, hat],
+                                 stages=[[0], [1]])]
+        leg = Group("腿", "VK_DOWN")
+        leg.slots = [StageSlot(parent_slot=0, parent_stage=0, var="$leg1",
+                               members=[body], stages=[[0]])]
+        shoes.children.append(leg)
+        # 同一节内混有候选与非候选条目：Body 节放两个 drawcall，
+        # 父档只勾了第一个，第二个非候选应被隐藏
+        sections = {
+            "TextureOverrideBody": [
+                DrawCall("TextureOverrideBody", 0, "身体 (10)", "1, 0, 0", 1, False),
+                DrawCall("TextureOverrideBody", 1, "手臂 (20)", "2, 0, 0", 2, False),
+            ],
+        }
+        doc = IniDocument(
+            path=Path("sample.ini"), encoding="utf-8", line_ending="\n",
+            raw_lines=["[TextureOverrideBody]", "hash = abc", ""],
+            sections=sections,
+        )
+        state = AppState()
+        pool = PartsPool(state)
+        pool.show()
+        state.set_document(doc)
+        state.set_groups([shoes])
+        _app.processEvents()
+
+        # 根组视角：两条都可见
+        body_list = pool._section_lists["TextureOverrideBody"]
+        self.assertFalse(body_list.item(0).isHidden())
+        self.assertFalse(body_list.item(1).isHidden())
+
+        # 子挂载点视角：第一条候选可见，第二条非候选整行移除
+        state.set_current_group_ref(leg)
+        _app.processEvents()
+        self.assertFalse(body_list.isRowHidden(0))
+        self.assertTrue(body_list.isRowHidden(1))
+
+        # 切回根组：全部恢复可见
+        state.set_current_group_ref(shoes)
+        _app.processEvents()
+        self.assertFalse(body_list.isRowHidden(0))
+        self.assertFalse(body_list.isRowHidden(1))
+
+    def test_editing_does_not_reset_current_mount_point(self) -> None:
+        """在挂载点 1 上编辑（加档位/通知变更）后，current_slot 不跳回挂载点 0。"""
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from app.ui.group_list import GroupList
+        from app.ui.parts_pool import PartsPool
+        from app.ui.stage_matrix import StageMatrix
+        from app.ui.state import AppState
+
+        _app = QApplication.instance() or QApplication([])
+        body = draw("TextureOverrideBody", "身体 (10)", "1, 0, 0")
+        hat = draw("TextureOverrideHat", "帽子 (20)", "2, 0, 0")
+        shoes = Group("鞋", "VK_UP")
+        shoes.slots = [StageSlot(var="$shoes", members=[body, hat],
+                                 stages=[[0], [1]])]
+        leg = Group("腿", "VK_DOWN")
+        leg.slots = [
+            StageSlot(parent_slot=0, parent_stage=0, var="$leg1",
+                      members=[body], stages=[[0]]),
+            StageSlot(parent_slot=0, parent_stage=1, var="$leg2",
+                      members=[hat], stages=[[0]]),
+        ]
+        shoes.children.append(leg)
+        sections = {
+            "TextureOverrideBody": [
+                DrawCall("TextureOverrideBody", 0, "身体 (10)", "1, 0, 0", 1, False),
+            ],
+            "TextureOverrideHat": [
+                DrawCall("TextureOverrideHat", 0, "帽子 (20)", "2, 0, 0", 1, False),
+            ],
+        }
+        doc = IniDocument(
+            path=Path("sample.ini"), encoding="utf-8", line_ending="\n",
+            raw_lines=["[TextureOverrideBody]", "hash = abc", ""],
+            sections=sections,
+        )
+        state = AppState()
+        pool = PartsPool(state)
+        matrix = StageMatrix(state)
+        group_list = GroupList(state)
+        group_list.resize(300, 500)
+        pool.show()
+        matrix.show()
+        group_list.show()
+        state.set_document(doc)
+        state.set_groups([shoes])
+        state.set_current_group_ref(leg)
+        state.set_current_slot(1)
+        _app.processEvents()
+
+        # 模拟编辑：加档位 + 通知变更（内部会触发 group_list 重建回显）
+        state.add_stage_to_current_slot()
+        state.notify_group_mutated()
+        _app.processEvents()
+
+        self.assertEqual(state.current_slot_index(), 1)
+        # 矩阵仍显示挂载点 1 的内容（成员 hat）
+        self.assertEqual(matrix.table.rowCount(), 2)
+        self.assertFalse(matrix.table.isHidden())
+
+    def test_cross_chain_occupancy_shows_as_managed(self) -> None:
+        """成员在别的根组链中被占用时，当前根组视角应显示已占用（✓ 禁拖）。"""
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+        from app.ui.parts_pool import PartsPool
+        from app.ui.state import AppState
+
+        _app = QApplication.instance() or QApplication([])
+        body = draw("TextureOverrideBody", "身体 (10)", "1, 0, 0")
+        hat = draw("TextureOverrideHat", "帽子 (20)", "2, 0, 0")
+        # 根组 A：鞋 → 子组腿占用 body
+        shoes = Group("鞋", "VK_UP")
+        shoes.slots = [StageSlot(var="$shoes", members=[body], stages=[[0]])]
+        leg = Group("腿", "VK_DOWN")
+        leg.slots = [StageSlot(parent_slot=0, parent_stage=0, var="$leg1",
+                               members=[body], stages=[[0]])]
+        shoes.children.append(leg)
+        # 根组 B：头（未占用 body/hat）
+        head = Group("头", "VK_RIGHT")
+        head.slots = [StageSlot(var="$head", members=[], stages=[[]])]
+        sections = {
+            "TextureOverrideBody": [
+                DrawCall("TextureOverrideBody", 0, "身体 (10)", "1, 0, 0", 1, False),
+            ],
+            "TextureOverrideHat": [
+                DrawCall("TextureOverrideHat", 0, "帽子 (20)", "2, 0, 0", 1, False),
+            ],
+        }
+        doc = IniDocument(
+            path=Path("sample.ini"), encoding="utf-8", line_ending="\n",
+            raw_lines=["[TextureOverrideBody]", "hash = abc", ""],
+            sections=sections,
+        )
+        state = AppState()
+        pool = PartsPool(state)
+        pool.show()
+        state.set_document(doc)
+        state.set_groups([shoes, head])
+        _app.processEvents()
+
+        # 头组视角：body 在鞋链子组被占用 → 显示已占用；hat 未占用
+        state.set_current_group_ref(head)
+        _app.processEvents()
+        self.assertTrue(state.is_managed_in_current_mount(body))
+        self.assertFalse(state.is_managed_in_current_mount(hat))
+        body_item = pool._section_lists["TextureOverrideBody"].item(0)
+        self.assertFalse(body_item.flags() & Qt.ItemIsDragEnabled)
+
+        # 鞋组视角：body 同链（父档+子组）→ 仍已占用；hat 未占用
+        state.set_current_group_ref(shoes)
+        _app.processEvents()
+        self.assertTrue(state.is_managed_in_current_mount(body))
+        self.assertFalse(state.is_managed_in_current_mount(hat))
+
+
+if __name__ == "__main__":
+    unittest.main()

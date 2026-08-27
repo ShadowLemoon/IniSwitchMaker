@@ -13,6 +13,12 @@
     - 原始 drawindexed 和紧贴上一行的部位注释移入 ISWM SECTION 重建。
     - `$active = 1` 不包区间；目标节已有则跳过，没有则按游戏模板补到 Blend/Position。
     - 输出缩进统一 4 空格。
+
+嵌套切换组：
+    - 每个挂载点（slot）生成独立的 [Key*]，condition = `$active == 1` + 根到叶路径条件。
+    - Key Section 名由挂载点变量名生成：`$leg1` → `[KeyLeg1]`。
+    - 父档勾选中未被子组接管的成员，在父档条件下直接输出（直出块）。
+    - 被接管的成员只由最深层档位输出。
 """
 from __future__ import annotations
 
@@ -26,6 +32,9 @@ from app.models import (
     Group,
     IniDocument,
     SimpleSkipMember,
+    StageSlot,
+    iter_groups,
+    member_identity,
 )
 
 CONSTANTS_HEADER_COMMENT = "; Constants ---------------------------"
@@ -50,43 +59,99 @@ def _safe_var_name(s: str, fallback: str = "Group") -> str:
     return name or fallback
 
 
-def group_key_section_name(group: Group, index: int) -> str:
-    """返回切换组实际落盘的 Key Section 名。"""
-    safe_name = _safe_var_name(group.name, fallback=f"Group{index}")
-    return f"Key{safe_name}"
+def slot_key_section_name(slot: StageSlot) -> str:
+    """返回挂载点实际落盘的 Key Section 名（由变量名生成）。"""
+    var = slot.var.removeprefix("$")
+    return f"Key{_safe_var_name(var)}"
 
 
-def group_generates_key_section(group: Group) -> bool:
+def slot_generates_key_section(group: Group, slot: StageSlot) -> bool:
     """是否满足写回 Key Section 的条件。"""
     return bool(
-        group.var
-        and group.var.startswith("$")
+        slot.var
+        and slot.var.startswith("$")
         and group.key
-        and group.stages
+        and slot.stages
     )
+
+
+def slot_path_conditions(groups: list[Group]) -> dict[tuple[int, int], str]:
+    """返回 {id(group), slot_index: 路径条件}。
+
+    路径条件是从根组到该挂载点的条件后缀（不含 `$active == 1`）。
+    根组挂载点路径为空串。
+    """
+    paths: dict[tuple[int, int], str] = {}
+
+    def visit(group: Group) -> None:
+        for slot_index, slot in enumerate(group.slots):
+            paths[(id(group), slot_index)] = ""
+            for child in group.children:
+                for child_slot in child.slots:
+                    if child_slot.parent_slot == slot_index:
+                        parent_cond = slot.var
+                        cond = f"{parent_cond} == {child_slot.parent_stage}"
+                        _collect_child_paths(child, child_slot, cond, paths)
+
+    def _collect_child_paths(
+        group: Group,
+        slot: StageSlot,
+        prefix: str,
+        paths: dict[tuple[int, int], str],
+    ) -> None:
+        for slot_index, own_slot in enumerate(group.slots):
+            if own_slot is not slot:
+                continue
+            paths[(id(group), slot_index)] = prefix
+            for child in group.children:
+                for child_slot in child.slots:
+                    if child_slot.parent_slot == slot_index:
+                        cond = f"{prefix} && {own_slot.var} == {child_slot.parent_stage}"
+                        _collect_child_paths(child, child_slot, cond, paths)
+
+    for group in groups:
+        visit(group)
+    return paths
 
 
 def group_key_section_conflicts(
     groups: list[Group],
     existing_section_names: list[str] | tuple[str, ...] = (),
-) -> dict[int, str]:
-    """返回实际会生成且与其他组或原 INI Section 重名的组索引及节名。"""
-    generated = {
-        index: group_key_section_name(group, index)
-        for index, group in enumerate(groups)
-        if group_generates_key_section(group)
-    }
-    by_folded_name: dict[str, list[int]] = {}
-    for index, name in generated.items():
-        by_folded_name.setdefault(name.casefold(), []).append(index)
+) -> dict[tuple[int, int], str]:
+    """返回实际会生成且与其他挂载点或原 INI Section 重名的挂载点及节名。
+
+    key 为 (id(group), slot_index)，value 为冲突的节名。
+    """
+    generated: dict[tuple[int, int], str] = {}
+    for group in groups:
+        for slot_index, slot in enumerate(group.slots):
+            if slot_generates_key_section(group, slot):
+                generated[(id(group), slot_index)] = slot_key_section_name(slot)
+        for child in group.children:
+            _collect_generated(child, generated)
+
+    by_folded_name: dict[str, list[tuple[int, int]]] = {}
+    for key, name in generated.items():
+        by_folded_name.setdefault(name.casefold(), []).append(key)
 
     existing = {name.casefold() for name in existing_section_names if name}
-    conflicts: dict[int, str] = {}
-    for folded, indexes in by_folded_name.items():
-        if len(indexes) > 1 or folded in existing:
-            for index in indexes:
-                conflicts[index] = generated[index]
+    conflicts: dict[tuple[int, int], str] = {}
+    for folded, keys in by_folded_name.items():
+        if len(keys) > 1 or folded in existing:
+            for key in keys:
+                conflicts[key] = generated[key]
     return conflicts
+
+
+def _collect_generated(
+    group: Group,
+    generated: dict[tuple[int, int], str],
+) -> None:
+    for slot_index, slot in enumerate(group.slots):
+        if slot_generates_key_section(group, slot):
+            generated[(id(group), slot_index)] = slot_key_section_name(slot)
+    for child in group.children:
+        _collect_generated(child, generated)
 
 
 def _strip_iswm_ranges(raw_lines: list[str]) -> list[str]:
@@ -279,18 +344,139 @@ def _drop_empty_if_blocks(lines: list[str]) -> list[str]:
     return out
 
 
+def _render_slot_block(
+    group: Group,
+    slot: StageSlot,
+    slot_index: int,
+    path_cond: str,
+    section_name: str,
+    calls_by_key: dict[tuple[str, str], object],
+    out: list[str],
+) -> None:
+    """渲染一个挂载点的 TextureOverride 块。
+
+    path_cond 是从根到该挂载点的条件（不含 `$active`，根为空串）。
+
+    结构：
+        - 该挂载点下没有子组（叶子）：整个挂载点的档位合成 if/elif 链，
+          条件 = path_cond && var == 档位；与旧实现逐字一致。
+        - 该挂载点下挂有子组：按档位分组，每档先输出直出块
+          （父档勾选中未被子组接管的成员，独立 if），再递归输出挂在该档的
+          子组挂载点。
+    """
+    def cond_for(stage_index: int) -> str:
+        own = f"{slot.var} == {stage_index}"
+        return f"{path_cond} && {own}" if path_cond else own
+
+    # 挂在 (本 slot, 档位) 下的子 slot；接管判定按档位隔离：
+    # 只有挂在同一父档位（parent_stage）下的子组才接管该档的候选成员。
+    mounted: dict[int, list[tuple[Group, StageSlot]]] = {}
+    taken_by_stage: dict[int, set[tuple[str, ...]]] = {}
+    for child in group.children:
+        for child_slot in child.slots:
+            if child_slot.parent_slot != slot_index:
+                continue
+            mounted.setdefault(child_slot.parent_stage, []).append((child, child_slot))
+            taken = {
+                member_identity(child_slot.members[member_index])
+                for stage in child_slot.stages
+                for member_index in stage
+                if 0 <= member_index < len(child_slot.members)
+            }
+            taken_by_stage.setdefault(child_slot.parent_stage, set()).update(taken)
+
+    slot_member_idx = {
+        idx: m for idx, m in enumerate(slot.members)
+        if isinstance(m, DrawIndexedMember) and m.section == section_name
+    }
+
+    if not mounted:
+        # 叶子挂载点：整链 if/elif，与旧行为逐字一致
+        branches: list[tuple[str, list[tuple[DrawIndexedMember, object]]]] = []
+        for stage_index, stage in enumerate(slot.stages):
+            members: list[tuple[DrawIndexedMember, object]] = []
+            for member_index in stage:
+                member = slot_member_idx.get(member_index)
+                if member is None:
+                    continue
+                call = calls_by_key.get((member.label, member.raw_args))
+                if call is None:
+                    continue
+                members.append((member, call))
+            if members:
+                branches.append((cond_for(stage_index), members))
+        if not branches:
+            return
+        for branch_idx, (cond, members) in enumerate(branches):
+            keyword = "if" if branch_idx == 0 else "elif"
+            out.append(f"{keyword} {cond}")
+            for member, call in members:
+                out.append(f"    ; {member.label}")
+                out.append(f"    drawindexed = {call.raw_args}")
+        out.append("endif")
+        return
+
+    # 挂有子组：按档位分组输出（直出块独立 if，子组块递归）
+    for stage_index, stage in enumerate(slot.stages):
+        taken = taken_by_stage.get(stage_index, set())
+        direct: list[tuple[DrawIndexedMember, object]] = []
+        for member_index in stage:
+            member = slot_member_idx.get(member_index)
+            if member is None:
+                continue
+            if member_identity(member) in taken:
+                continue
+            call = calls_by_key.get((member.label, member.raw_args))
+            if call is None:
+                continue
+            direct.append((member, call))
+
+        if direct:
+            out.append(f"if {cond_for(stage_index)}")
+            for member, call in direct:
+                out.append(f"    ; {member.label}")
+                out.append(f"    drawindexed = {call.raw_args}")
+            out.append("endif")
+
+        for child, child_slot in mounted.get(stage_index, []):
+            child_has_section_member = any(
+                isinstance(m, DrawIndexedMember) and m.section == section_name
+                for m in child_slot.members
+            )
+            if not child_has_section_member:
+                continue
+            out.append(f"; --- 切换组 {child.name} ---")
+            _render_slot_block(
+                child,
+                child_slot,
+                _slot_index_in(child, child_slot),
+                cond_for(stage_index),
+                section_name,
+                calls_by_key,
+                out,
+            )
+
+
+def _slot_index_in(group: Group, slot: StageSlot) -> int:
+    for idx, s in enumerate(group.slots):
+        if s is slot:
+            return idx
+    return 0
+
+
 def _build_textureoverride_section(
     section_name: str,
     raw_lines: list[str],
     start: int,
     end: int,
     section_calls: list,  # list[DrawCall]
-    managed: dict[tuple[str, str], tuple[Group, int]],
+    groups: list[Group],
+    path_conds: dict[tuple[int, int], str],
 ) -> list[str]:
     """重建一个被接管的 [TextureOverride*] 节。
 
     section_calls 来自 parser 的 doc.sections[section_name]，含每条 drawcall 的 raw_args。
-    managed 的 key 是 (label, raw_args)，由调用方根据 DrawIndexedMember 构建。
+    groups 是整棵切换组树；渲染时递归遍历，只渲染本节有成员的挂载点。
     raw_lines/start/end 只用于：
         - 节标题行（raw_lines[start]）
         - 保留原节内非 drawindexed 逻辑
@@ -335,9 +521,11 @@ def _build_textureoverride_section(
     def call_key(c) -> tuple[str, str]:
         return (c.label or "", c.raw_args or "")
 
+    managed_keys = _collect_managed_member_keys(groups, section_name)
+
     unmanaged_calls = [
         c for c in section_calls
-        if call_key(c) not in managed
+        if call_key(c) not in managed_keys
     ]
 
     if unmanaged_calls:
@@ -347,53 +535,93 @@ def _build_textureoverride_section(
                 out.append(f"; {c.label}")
             out.append(f"drawindexed = {c.raw_args}")
 
-    # 按 Group 渲染 if/elif/endif 块
-    # managed: (label, raw_args) -> (group, member_idx_in_group_members)
-    # 把同一 group 的所有成员聚一起
-    by_group: dict[int, list[tuple[tuple[str, str], Group, int]]] = {}
-    for key, (group, member_idx) in managed.items():
-        by_group.setdefault(id(group), []).append((key, group, member_idx))
-
     # 用 (label, raw_args) -> DrawCall 的快查表
     calls_by_key: dict[tuple[str, str], object] = {call_key(c): c for c in section_calls}
 
-    written_groups: set[int] = set()
-    for items in by_group.values():
-        group = items[0][1]
-        if id(group) in written_groups:
-            continue
-        written_groups.add(id(group))
-        # 该 group 在本节里的成员：member_idx -> (label, raw_args)
-        member_to_key = {m_idx: key for (key, _g, m_idx) in items}
-
-        out.append("")
-        out.append(f"; --- 切换组 {group.name} ---")
-        for stage_idx, stage in enumerate(group.stages):
-            keyword = "if" if stage_idx == 0 else "elif"
-            out.append(f"{keyword} {group.var} == {stage_idx}")
-            for member_idx in stage:
-                if member_idx not in member_to_key:
-                    continue
-                k = member_to_key[member_idx]
-                c = calls_by_key.get(k)
-                if c is None:
-                    continue
-                m = group.members[member_idx]
-                if not isinstance(m, DrawIndexedMember):
-                    continue
-                out.append(f"    ; {m.label}")
-                out.append(f"    drawindexed = {c.raw_args}")
-        out.append("endif")
+    # 按树序渲染：递归遍历整棵树，只渲染本节有成员的挂载点
+    for group in groups:
+        _render_group_section(group, section_name, calls_by_key, path_conds, out)
 
     out.append(f"; ISWM END SECTION {section_name}")
 
     return out
 
 
+def _render_group_section(
+    group: Group,
+    section_name: str,
+    calls_by_key: dict[tuple[str, str], object],
+    path_conds: dict[tuple[int, int], str],
+    out: list[str],
+) -> None:
+    """渲染组子树中与本节相关的部分。
+
+    以本组的每个挂载点为入口：若该挂载点自身或其后代在本节有成员，
+    渲染它（_render_slot_block 内部会递归到挂载的子组），不再重复递归
+    children，避免同一子组块输出两次。
+    """
+    for slot_index, slot in enumerate(group.slots):
+        if not _slot_or_descendants_have_section_member(group, slot_index, section_name):
+            continue
+        path_cond = path_conds.get((id(group), slot_index), "")
+        out.append("")
+        out.append(f"; --- 切换组 {group.name} ---")
+        _render_slot_block(
+            group,
+            slot,
+            slot_index,
+            path_cond,
+            section_name,
+            calls_by_key,
+            out,
+        )
+
+
+def _slot_or_descendants_have_section_member(
+    group: Group,
+    slot_index: int,
+    section_name: str,
+) -> bool:
+    """本挂载点自身或挂在其下的任意后代子组是否在本节有成员。"""
+    slot = group.slots[slot_index]
+    if any(
+        isinstance(m, DrawIndexedMember) and m.section == section_name
+        for m in slot.members
+    ):
+        return True
+    for child in group.children:
+        for child_slot in child.slots:
+            if child_slot.parent_slot != slot_index:
+                continue
+            child_slot_index = _slot_index_in(child, child_slot)
+            if _slot_or_descendants_have_section_member(
+                child, child_slot_index, section_name
+            ):
+                return True
+    return False
+
+
+def _collect_managed_member_keys(
+    groups: list[Group],
+    section_name: str,
+) -> set[tuple[str, str]]:
+    keys: set[tuple[str, str]] = set()
+    stack = list(groups)
+    while stack:
+        node = stack.pop()
+        for slot in node.slots:
+            for member in slot.members:
+                if isinstance(member, DrawIndexedMember) and member.section == section_name:
+                    keys.add((member.label, member.raw_args))
+        stack.extend(node.children)
+    return keys
+
+
 def _build_header_block(
     groups: list[Group],
     existing_vars: set[str],
     has_active_logic: bool,
+    path_conds: dict[tuple[int, int], str],
 ) -> list[str]:
     """生成 ISWM 自己的头部块。
 
@@ -409,12 +637,14 @@ def _build_header_block(
 
     emitted_vars = set(existing_vars)
     for group in groups:
-        if not group.var or not group.var.startswith("$"):
-            continue
-        if group.var in emitted_vars:
-            continue
-        out.append(f"global persist {group.var} = 0")
-        emitted_vars.add(group.var)
+        for node in iter_groups(group):
+            for slot in node.slots:
+                if not slot.var or not slot.var.startswith("$"):
+                    continue
+                if slot.var in emitted_vars:
+                    continue
+                out.append(f"global persist {slot.var} = 0")
+                emitted_vars.add(slot.var)
 
     if "$active" not in emitted_vars and not has_active_logic:
         out.append("global $active = 0")
@@ -422,23 +652,33 @@ def _build_header_block(
 
     out.append("")
 
-    for idx, group in enumerate(groups):
-        if not group_generates_key_section(group):
-            continue
-        block_name = group_key_section_name(group, idx)
-        cycle_values = ",".join(str(i) for i in range(len(group.stages)))
-        out.extend([
-            f"[{block_name}]",
-            "condition = $active == 1",
-            f"key = {group.key}",
-        ])
-        if group.back.strip():
-            out.append(f"back = {group.back.strip()}")
-        out.extend([
-            "type = cycle",
-            f"{group.var} = {cycle_values}",
-            "",
-        ])
+    def emit_group_keys(group: Group) -> None:
+        for slot_index, slot in enumerate(group.slots):
+            if not slot_generates_key_section(group, slot):
+                continue
+            block_name = slot_key_section_name(slot)
+            cycle_values = ",".join(str(i) for i in range(len(slot.stages)))
+            path_cond = path_conds.get((id(group), slot_index), "")
+            condition = "$active == 1"
+            if path_cond:
+                condition = f"{condition} && {path_cond}"
+            out.extend([
+                f"[{block_name}]",
+                f"condition = {condition}",
+                f"key = {group.key}",
+            ])
+            if group.back.strip():
+                out.append(f"back = {group.back.strip()}")
+            out.extend([
+                "type = cycle",
+                f"{slot.var} = {cycle_values}",
+                "",
+            ])
+        for child in group.children:
+            emit_group_keys(child)
+
+    for group in groups:
+        emit_group_keys(group)
 
     if not has_active_logic:
         out.extend([
@@ -563,9 +803,28 @@ def _validate_simple_skips(
             raise ValueError(f"简单跳过项不能重复加入常显：{member.section}。")
         fixed_sections.add(folded)
 
-    assigned_groups: dict[str, Group] = {}
+    assigned_chains: dict[str, list[tuple[Group, int]]] = {}
     for group in groups:
-        for member in group.members:
+        _collect_simple_skip_assignments(group, simple_skips, definitions, fixed_sections, assigned_chains)
+
+    for folded, assignments in assigned_chains.items():
+        for idx, position in enumerate(assignments):
+            for other in assignments[idx + 1:]:
+                if not _same_chain(position, other):
+                    section = definitions.get(folded)
+                    name = section.section if section is not None else folded
+                    raise ValueError(f"简单跳过项不能同时加入多个切换挂载点：{name}。")
+
+
+def _collect_simple_skip_assignments(
+    group: Group,
+    simple_skips: list[SimpleSkipMember],
+    definitions: dict[str, SimpleSkipMember],
+    fixed_sections: set[str],
+    assigned_chains: dict[str, list[tuple[Group, int]]],
+) -> None:
+    for slot_index, slot in enumerate(group.slots):
+        for member in slot.members:
             if not isinstance(member, SimpleSkipMember):
                 continue
             folded = member.section.casefold()
@@ -576,23 +835,93 @@ def _validate_simple_skips(
                 raise ValueError(
                     f"简单跳过项不能同时加入常显和切换组：{member.section}。"
                 )
-            previous = assigned_groups.get(folded)
-            if previous is not None and previous is not group:
-                raise ValueError(f"简单跳过项不能同时加入多个切换组：{member.section}。")
-            assigned_groups[folded] = group
+            assigned_chains.setdefault(folded, []).append((group, slot_index))
+    for child in group.children:
+        _collect_simple_skip_assignments(
+            child,
+            simple_skips,
+            definitions,
+            fixed_sections,
+            assigned_chains,
+        )
 
 
-def _build_simple_skip_blocks(groups: list[Group]) -> list[list[str]]:
+def _slot_chain(root: Group, target: Group, slot_index: int) -> list[tuple[Group, int]]:
+    """返回从根到 (target, slot_index) 的组链（含根，不含 target 之后）。"""
+    if root is target:
+        return [(root, slot_index)]
+
+    path = _find_group_path(root, target)
+    if path is None:
+        return [(target, slot_index)]
+    result: list[tuple[Group, int]] = []
+    # path 是从根到 target 的组序列（不含根？含 target）
+    for node in path:
+        result.append((node, 0))
+    result[-1] = (target, slot_index)
+    return result
+
+
+def _find_group_path(root: Group, target: Group) -> list[Group] | None:
+    """找到从 root（含）到 target（含）的组路径；找不到返回 None。"""
+    if root is target:
+        return [root]
+    for child in root.children:
+        sub = _find_group_path(child, target)
+        if sub is not None:
+            return [root, *sub]
+    return None
+
+
+def _same_chain(left: tuple[Group, int], right: tuple[Group, int]) -> bool:
+    """两个挂载点是否在同一条祖先链上（一个在另一个的祖先路径上）。
+
+    链内允许同一简单跳过项重复出现；跨链禁止。
+    """
+    if left == right:
+        return True
+    if _is_ancestor_of(left, right) or _is_ancestor_of(right, left):
+        return True
+    return False
+
+
+def _is_ancestor_of(ancestor: tuple[Group, int], descendant: tuple[Group, int]) -> bool:
+    """ancestor 是否是 descendant 的祖先（组链上某一环）。"""
+    stack = [ancestor[0]]
+    while stack:
+        node = stack.pop()
+        if node is descendant[0]:
+            return True
+        for child in node.children:
+            stack.append(child)
+    return False
+
+
+def _build_simple_skip_blocks(
+    groups: list[Group],
+    path_conds: dict[tuple[int, int], str],
+) -> list[list[str]]:
     blocks: list[list[str]] = []
     for group in groups:
-        if not group.var or not group.var.startswith("$") or not group.stages:
+        _collect_simple_skip_blocks(group, path_conds, blocks)
+    return blocks
+
+
+def _collect_simple_skip_blocks(
+    group: Group,
+    path_conds: dict[tuple[int, int], str],
+    blocks: list[list[str]],
+) -> None:
+    for slot_index, slot in enumerate(group.slots):
+        if not slot.var or not slot.var.startswith("$") or not slot.stages:
             continue
-        for member_index, member in enumerate(group.members):
+        path_cond = path_conds.get((id(group), slot_index), "")
+        for member_index, member in enumerate(slot.members):
             if not isinstance(member, SimpleSkipMember):
                 continue
             skipped_stages = [
                 stage_index
-                for stage_index, stage in enumerate(group.stages)
+                for stage_index, stage in enumerate(slot.stages)
                 if member_index not in stage
             ]
             if not skipped_stages:
@@ -604,14 +933,18 @@ def _build_simple_skip_blocks(groups: list[Group]) -> list[list[str]]:
             ]
             for branch_index, stage_index in enumerate(skipped_stages):
                 keyword = "if" if branch_index == 0 else "elif"
-                block.append(f"{keyword} {group.var} == {stage_index}")
+                cond = f"{slot.var} == {stage_index}"
+                if path_cond:
+                    cond = f"{path_cond} && {cond}"
+                block.append(f"{keyword} {cond}")
                 block.append("    handling = skip")
             block.extend([
                 "endif",
                 f"; ISWM END SIMPLE SKIP {member.section}",
             ])
             blocks.append(block)
-    return blocks
+    for child in group.children:
+        _collect_simple_skip_blocks(child, path_conds, blocks)
 
 
 def render_full_ini(
@@ -634,24 +967,13 @@ def render_full_ini(
             if isinstance(member, SimpleSkipMember):
                 by_section.setdefault(member.section.casefold(), member)
         for group in groups:
-            for member in group.members:
-                if isinstance(member, SimpleSkipMember):
-                    by_section.setdefault(member.section.casefold(), member)
+            _collect_simple_skip_members(group, by_section)
         simple_skips = list(by_section.values())
 
-    # 1. 构建 (section_name) -> {(label, raw_args): (group, member_idx)}
-    managed_by_section: dict[str, dict[tuple[str, str], tuple[Group, int]]] = {}
+    # 1. 构建 (section_name) -> [(group, slot)] 的挂载点索引
+    managed_by_section: dict[str, list[tuple[Group, StageSlot]]] = {}
     for group in groups:
-        if not group.var or not group.var.startswith("$"):
-            continue
-        if not group.members or not group.stages:
-            continue
-        for member_idx, m in enumerate(group.members):
-            if not isinstance(m, DrawIndexedMember):
-                continue
-            managed_by_section.setdefault(m.section, {})[(m.label, m.raw_args)] = (
-                group, member_idx,
-            )
+        _collect_managed_slots(group, managed_by_section)
 
     # 2. 扫描原文件现状：只用于去重，不搬运/删除原有 Constants/Present/Key。
     section_conflicts = group_key_section_conflicts(
@@ -668,9 +990,16 @@ def render_full_ini(
         )
 
     existing_vars = _collect_existing_constant_vars(raw_lines, ranges)
+
+    def all_slot_vars() -> set[str]:
+        vars_: set[str] = set()
+        for group in groups:
+            _collect_slot_vars(group, vars_)
+        return vars_
+
     conflicting_group_vars = sorted({
-        group.var for group in groups
-        if group.var and group.var.startswith("$") and group.var in existing_vars
+        var for var in all_slot_vars()
+        if var and var.startswith("$") and var in existing_vars
     })
     if conflicting_group_vars:
         joined = ", ".join(conflicting_group_vars)
@@ -683,10 +1012,12 @@ def render_full_ini(
 
     # 3. 按原文件顺序组装；ISWM HEADER 插到第一个 `; Constants ----` 上方，没有则插到文件头。
     new_lines: list[str] = []
+    path_conds = slot_path_conditions(groups)
     header_block = _build_header_block(
         groups,
         existing_vars=existing_vars,
         has_active_logic=has_active_logic,
+        path_conds=path_conds,
     )
     _validate_simple_skips(
         ranges,
@@ -736,7 +1067,8 @@ def render_full_ini(
                 block = _build_textureoverride_section(
                     name, raw_lines, s, e,
                     doc.sections.get(name, []),
-                    managed_by_section[name],
+                    groups,
+                    path_conds,
                 )
             else:
                 block = [raw_lines[i] for i in range(s, e)]
@@ -756,7 +1088,7 @@ def render_full_ini(
     if not header_inserted:
         append_header()
 
-    for block in _build_simple_skip_blocks(groups):
+    for block in _build_simple_skip_blocks(groups, path_conds):
         _append_with_single_blank(new_lines, block)
 
     # 5. 收尾：去掉文件末尾多余的空行（最多保留 1 个）
@@ -765,3 +1097,44 @@ def render_full_ini(
 
     eol = doc.line_ending
     return eol.join(new_lines) + eol
+
+
+def _collect_managed_slots(
+    group: Group,
+    managed_by_section: dict[str, list[tuple[Group, StageSlot]]],
+) -> None:
+    for slot in group.slots:
+        if not slot.var or not slot.var.startswith("$"):
+            continue
+        if not slot.members or not slot.stages:
+            continue
+        sections = {
+            member.section
+            for member in slot.members
+            if isinstance(member, DrawIndexedMember)
+            and member.section.startswith("TextureOverride")
+        }
+        for section in sections:
+            managed_by_section.setdefault(section, []).append((group, slot))
+    for child in group.children:
+        _collect_managed_slots(child, managed_by_section)
+
+
+def _collect_simple_skip_members(
+    group: Group,
+    by_section: dict[str, SimpleSkipMember],
+) -> None:
+    for slot in group.slots:
+        for member in slot.members:
+            if isinstance(member, SimpleSkipMember):
+                by_section.setdefault(member.section.casefold(), member)
+    for child in group.children:
+        _collect_simple_skip_members(child, by_section)
+
+
+def _collect_slot_vars(group: Group, vars_: set[str]) -> None:
+    for slot in group.slots:
+        if slot.var:
+            vars_.add(slot.var)
+    for child in group.children:
+        _collect_slot_vars(child, vars_)

@@ -1,4 +1,8 @@
-"""组元数据面板：显示当前组的名字 / 按键 / back / 变量，并直接编辑。"""
+"""组元数据面板：显示当前组的名字 / 按键 / back / 当前挂载点变量，并直接编辑。
+
+嵌套切换组：name / key / back 是 Group 级字段；var 是挂载点（slot）级字段，
+编辑作用于当前挂载点。
+"""
 from __future__ import annotations
 
 from PySide6.QtWidgets import QGridLayout, QWidget
@@ -19,6 +23,7 @@ class GroupMetaBar(QWidget, RetranslatableMixin):
         self._suspend_emit = False
         self._build_ui()
         self._state.current_group_changed.connect(lambda _i: self._refresh())
+        self._state.current_slot_changed.connect(lambda _i: self._refresh())
         self._state.groups_changed.connect(self._refresh)
         self._bind_i18n()
 
@@ -57,8 +62,11 @@ class GroupMetaBar(QWidget, RetranslatableMixin):
         self.edit_var = LineEdit()
         self.edit_var.setMinimumWidth(110)
         self.edit_var.editingFinished.connect(self._on_var_done)
+        self.slot_hint = CaptionLabel("")
+        self.slot_hint.setWordWrap(True)
         root.addWidget(self.lbl_var, 1, 4)
         root.addWidget(self.edit_var, 1, 5)
+        root.addWidget(self.slot_hint, 1, 6, 1, 2)
 
         root.setColumnStretch(1, 2)
         root.setColumnStretch(3, 1)
@@ -68,7 +76,7 @@ class GroupMetaBar(QWidget, RetranslatableMixin):
         self.lbl_name.setText(_("分组名："))
         self.lbl_key.setText(_("按键："))
         self.lbl_back.setText(_("反向按键："))
-        self.lbl_var.setText(_("变量："))
+        self.lbl_var.setText(_("挂载点变量："))
         self.edit_name.setPlaceholderText(_("分组名"))
         self.edit_key.setPlaceholderText(_("VK_RIGHT 等"))
         self.edit_back.setPlaceholderText(_("可选，例如 VK_LEFT"))
@@ -77,7 +85,8 @@ class GroupMetaBar(QWidget, RetranslatableMixin):
 
     def _refresh(self) -> None:
         g = self._state.current_group()
-        enabled = g is not None
+        slot = self._state.current_slot()
+        enabled = g is not None and slot is not None
         for editor in (self.edit_name, self.edit_key, self.edit_back, self.edit_var):
             editor.setEnabled(enabled)
 
@@ -86,31 +95,51 @@ class GroupMetaBar(QWidget, RetranslatableMixin):
             self.edit_name.setText(g.name if g else "")
             self.edit_key.setText(g.key if g else "")
             self.edit_back.setText(g.back if g else "")
-            self.edit_var.setText((g.var.lstrip("$") if g else ""))
+            self.edit_var.setText((slot.var.lstrip("$") if slot else ""))
         finally:
             self._suspend_emit = False
 
+        if slot is not None:
+            parent = self._state.parent_of(g) if g is not None else None
+            if parent is None:
+                self.slot_hint.setText(_("根挂载点"))
+            else:
+                parent_group, parent_slot_index = parent
+                if 0 <= parent_slot_index < len(parent_group.slots):
+                    self.slot_hint.setText(
+                        _("挂在 {parent} › 档 {stage}").format(
+                            parent=parent_group.name,
+                            stage=slot.parent_stage,
+                        )
+                    )
+                else:
+                    self.slot_hint.clear()
+        else:
+            self.slot_hint.clear()
+
         conflict_name = None
-        current_index = self._state.current_index()
-        if g is not None and current_index >= 0:
+        if g is not None and slot is not None:
             doc = self._state.document()
             conflicts = group_key_section_conflicts(
                 self._state.groups(),
                 tuple(doc.source_section_names) if doc is not None else (),
             )
-            conflict_name = conflicts.get(current_index)
+            for (gid, _sidx), name in conflicts.items():
+                if gid == id(g):
+                    conflict_name = name
+                    break
 
         if conflict_name is None:
             self.name_warning.clear()
             self.name_warning.hide()
-            self.edit_name.setToolTip("")
+            self.edit_var.setToolTip("")
         else:
             warning = _("⚠ 将生成重复 Section：[{section}]").format(
                 section=conflict_name
             )
             self.name_warning.setText(warning)
             self.name_warning.show()
-            self.edit_name.setToolTip(warning)
+            self.edit_var.setToolTip(warning)
 
     def _on_name_done(self) -> None:
         if self._suspend_emit:
@@ -151,14 +180,14 @@ class GroupMetaBar(QWidget, RetranslatableMixin):
     def _on_var_done(self) -> None:
         if self._suspend_emit:
             return
-        g = self._state.current_group()
-        if g is None:
+        slot = self._state.current_slot()
+        if slot is None:
             return
         raw = self.edit_var.text().strip()
         if not raw:
             return
         new = "$" + raw.lstrip("$")
-        if new == g.var:
+        if new == slot.var:
             return
-        g.var = new
+        slot.var = new
         self._state.notify_group_mutated()

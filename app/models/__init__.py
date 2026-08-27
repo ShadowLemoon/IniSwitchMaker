@@ -5,7 +5,12 @@ from .group import (
     FixedGroup,
     Group,
     SimpleSkipMember,
+    StageSlot,
     SwitchMember,
+    find_group_parent,
+    iter_groups,
+    iter_slots,
+    member_identity,
     same_member,
 )
 from .ini_doc import ConstantVar, DrawCall, IniDocument, KeyBinding
@@ -20,6 +25,11 @@ __all__ = [
     "IniDocument",
     "KeyBinding",
     "SimpleSkipMember",
+    "StageSlot",
     "SwitchMember",
+    "find_group_parent",
+    "iter_groups",
+    "iter_slots",
+    "member_identity",
     "same_member",
 ]

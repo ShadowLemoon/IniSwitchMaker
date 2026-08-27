@@ -1,7 +1,8 @@
-"""中栏：分组列表。
+"""中栏：分组列表（树形）。
 
-每个组一张卡：组名、按键、变量、档位数、删除。点击切到当前组。
-右键弹菜单允许编辑组名、变量、按键。
+每个组一行：组名、按键、挂载点/变量、删除。子组缩进显示，点击切到当前组。
+右键菜单：编辑组名/变量（当前挂载点）/按键/back、新建子组、添加挂载点、删除。
+拖动重排仅允许在同一父节点内（顶层组之间或兄弟子组之间）。
 """
 from __future__ import annotations
 
@@ -17,6 +18,8 @@ from qfluentwidgets import (
     Action,
     FluentIcon,
     ListWidget,
+    MessageBox,
+    MessageBoxBase,
     PrimaryPushButton,
     PushButton,
     RoundMenu,
@@ -26,10 +29,10 @@ from qfluentwidgets import (
 from app.core.ini_writer import group_key_section_conflicts
 from app.i18n.core import _
 from app.i18n.retranslatable import RetranslatableMixin
-from app.models import Group
+from app.models import Group, StageSlot
 from app.ui.group_edit_dialog import GroupEditDialog
+from app.ui.info_bar import InfoBar
 from app.ui.state import AppState
-
 
 # 候选按键池（用户感觉自然的常见键），按优先级排序
 _KEY_POOL: list[str] = [
@@ -72,6 +75,11 @@ class GroupList(QWidget, RetranslatableMixin):
         self.btn_new.clicked.connect(self._on_new)
         root.addWidget(self.btn_new)
 
+        self.btn_new_child = PushButton(FluentIcon.ADD_TO, "")
+        self.btn_new_child.setEnabled(False)
+        self.btn_new_child.clicked.connect(self._on_new_child)
+        root.addWidget(self.btn_new_child)
+
         self.list = ListWidget()
         self.list.setSelectionMode(ListWidget.SingleSelection)
         # 允许拖动组顺序；rowsMoved 后同步到底层 AppState.groups
@@ -82,7 +90,7 @@ class GroupList(QWidget, RetranslatableMixin):
         self.list.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.list.model().rowsMoved.connect(self._on_rows_moved)
         self.list.currentRowChanged.connect(self._on_row_changed)
-        # 右键菜单：编辑
+        # 右键菜单：编辑/新建子组/添加挂载点/删除
         self.list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.list.customContextMenuRequested.connect(self._on_context_menu)
         # 双击也触发编辑
@@ -96,63 +104,171 @@ class GroupList(QWidget, RetranslatableMixin):
     def retranslate_ui(self) -> None:
         self.title.setText(_("切换组"))
         self.btn_new.setText(_("新建分组"))
+        self.btn_new_child.setText(_("新建子组"))
         self.btn_delete.setText(_("删除当前组"))
         self._refresh()
 
+    # ------ 节点模型（扁平行 → 树节点） ------
+    def _flatten(self) -> list[tuple[Group, int]]:
+        """返回 [(group, 层级)]，深度优先。"""
+        result: list[tuple[Group, int]] = []
+
+        def visit(group: Group, depth: int) -> None:
+            result.append((group, depth))
+            for child in group.children:
+                visit(child, depth + 1)
+
+        for group in self._state.groups():
+            visit(group, 0)
+        return result
+
+    def _group_at_row(self, row: int) -> Group | None:
+        flat = self._flatten()
+        if 0 <= row < len(flat):
+            return flat[row][0]
+        return None
+
     # ------ 行为 ------
-    def _on_new(self) -> None:
-        used_keys = {
-            key
-            for group in self._state.groups()
-            for key in (group.key, group.back)
-            if key
-        }
-        used_vars = {g.var for g in self._state.groups() if g.var}
-        # 把 ini 自身已有的 [Key*] 节也算占用
+    def _used_keys(self) -> set[str]:
+        used: set[str] = set()
+        for group in self._state.groups():
+            stack = [group]
+            while stack:
+                node = stack.pop()
+                used.update(key for key in (node.key, node.back) if key)
+                stack.extend(node.children)
         doc = self._state.document()
         if doc is not None:
             for kb in doc.key_bindings:
                 if kb.key:
-                    used_keys.add(kb.key)
+                    used.add(kb.key)
                 if kb.back:
-                    used_keys.add(kb.back)
-                if kb.var:
-                    used_vars.add(kb.var)
-        # 变量名：从 $switch1 起向上找未占用
+                    used.add(kb.back)
+        return used
+
+    def _on_new(self) -> None:
+        key = _pick_unused_key(self._used_keys())
         idx = 1
-        while f"$switch{idx}" in used_vars:
+        used_names = {g.name for g in self._state.groups()}
+        while _("分组 {n}").format(n=idx) in used_names:
             idx += 1
-        var = f"$switch{idx}"
-        # 名字编号也用同一个 idx，方便用户对应
         name = _("分组 {n}").format(n=idx)
-        key = _pick_unused_key(used_keys)
-        g = Group(name=name, key=key, var=var)
+        # 变量名：$switchN 递增（覆盖全部挂载点占用）
+        used_vars = {
+            slot.var
+            for _node, slot in self._state.iter_all_slots(self._state.groups())
+            if slot.var
+        }
+        v_idx = 1
+        while f"$switch{v_idx}" in used_vars:
+            v_idx += 1
+        g = Group(name=name, key=key)
+        g.slots.append(StageSlot(var=f"$switch{v_idx}"))
         self._state.add_group(g)
+
+    def _on_new_child(self) -> None:
+        g = self._state.current_group()
+        if g is None or not g.slots:
+            return
+        slot = g.slots[0]
+        # 找出候选池非空且未挂子组的档位
+        available = [
+            i for i, stage in enumerate(slot.stages)
+            if stage and not any(
+                s.parent_slot == 0 and s.parent_stage == i
+                for child in g.children
+                for s in child.slots
+            )
+        ]
+        if not available:
+            InfoBar.warning(
+                title=_("无法新建子组"),
+                content=_("当前组的挂载点没有候选池非空且未占用的档位。"),
+                parent=self.window(),
+                duration=4000,
+            )
+            return
+        dlg = _ChildStageDialog(available, g.name, self.window())
+        if not dlg.exec():
+            return
+        child = self._state.add_child_group(g, dlg.selected_stage())
+        if child is None:
+            InfoBar.warning(
+                title=_("无法新建子组"),
+                content=_("选中的档位不满足挂载条件。"),
+                parent=self.window(),
+                duration=4000,
+            )
 
     def _on_context_menu(self, pos: QPoint) -> None:
         item = self.list.itemAt(pos)
         if item is None:
             return
         row = self.list.row(item)
-        self._state.set_current_group(row)
+        group = self._group_at_row(row)
+        if group is None:
+            return
+        self._state.set_current_group_ref(group)
 
         menu = RoundMenu(parent=self.list)
-        act_edit = Action(FluentIcon.EDIT, _("编辑（组名/变量/按键/back）"))
+        parent_info = self._state.parent_of(group)
+        act_edit = Action(FluentIcon.EDIT, _("编辑（组名/挂载点变量/按键/back）"))
         act_edit.triggered.connect(self._edit_current_group)
+        act_new_child = Action(FluentIcon.ADD_TO, _("新建子组"))
+        act_new_child.triggered.connect(self._new_child_for(group))
+        act_add_slot = Action(FluentIcon.ADD, _("添加挂载点"))
+        act_add_slot.setEnabled(parent_info is not None)
+        act_add_slot.triggered.connect(lambda: self._add_slot_for(group))
         act_delete = Action(FluentIcon.DELETE, _("删除"))
-        act_delete.triggered.connect(self._on_delete)
+        act_delete.triggered.connect(self._delete_for(group))
         menu.addAction(act_edit)
+        menu.addAction(act_new_child)
+        menu.addAction(act_add_slot)
         menu.addSeparator()
         menu.addAction(act_delete)
         menu.exec(self.list.viewport().mapToGlobal(pos), ani=True)
 
-    def _edit_current_group(self) -> None:
-        cur = self._state.current_index()
-        groups = self._state.groups()
-        if not (0 <= cur < len(groups)):
+    def _new_child_for(self, group: Group) -> object:
+        def handler() -> None:
+            self._state.set_current_group_ref(group)
+            self._on_new_child()
+        return handler
+
+    def _add_slot_for(self, group: Group) -> None:
+        self._state.set_current_group_ref(group)
+        parent = self._state.parent_of(group)
+        if parent is None:
             return
-        g = groups[cur]
-        dlg = GroupEditDialog(self.window(), g.name, g.var, g.key, g.back)
+        parent_group, parent_slot_index = parent
+        parent_slot = parent_group.slots[parent_slot_index]
+        available = [
+            i for i, stage in enumerate(parent_slot.stages)
+            if stage and not any(
+                s.parent_slot == parent_slot_index and s.parent_stage == i
+                for s in group.slots
+            )
+        ]
+        if not available:
+            InfoBar.warning(
+                title=_("无法添加挂载点"),
+                content=_("父组没有候选池非空且未占用的档位。"),
+                parent=self.window(),
+                duration=4000,
+            )
+            return
+        dlg = _ChildStageDialog(available, parent_group.name, self.window())
+        if not dlg.exec():
+            return
+        self._state.add_slot_to_current_group(dlg.selected_stage())
+
+    def _edit_current_group(self) -> None:
+        g = self._state.current_group()
+        if g is None:
+            return
+        slot = self._state.current_slot() or (g.slots[0] if g.slots else None)
+        if slot is None:
+            return
+        dlg = GroupEditDialog(self.window(), g.name, slot.var, g.key, g.back)
         if not dlg.exec():
             return
         name, var, key, back = dlg.values()
@@ -161,19 +277,51 @@ class GroupList(QWidget, RetranslatableMixin):
         if var and not var.startswith("$"):
             var = "$" + var
         if not var:
-            var = g.var
+            var = slot.var
         if not key:
             key = g.key
         g.name = name
-        g.var = var
+        slot.var = var
         g.key = key
         g.back = back
         self._state.notify_group_mutated()
 
+    def _delete_for(self, group: Group) -> object:
+        def handler() -> None:
+            self._state.set_current_group_ref(group)
+            self._on_delete()
+        return handler
+
     def _on_delete(self) -> None:
-        cur = self._state.current_index()
-        if cur >= 0:
-            self._state.remove_group(cur)
+        g = self._state.current_group()
+        if g is None:
+            return
+        parent = self._state.parent_of(g)
+        if parent is not None:
+            # 子组：直接删除（不拦截）
+            parent_group, _idx = parent
+            mb = MessageBox(
+                _("确认删除子组"),
+                _("将删除子组「{name}」及其全部挂载点配置。").format(name=g.name),
+                self.window(),
+            )
+            mb.yesButton.setText(_("删除"))
+            mb.cancelButton.setText(_("取消"))
+            if not mb.exec():
+                return
+            self._state.remove_child_group(parent_group, g)
+            return
+        # 顶层组：挂有子组时拦截
+        ok, msg = self._state.remove_group_with_rules(
+            self._state.current_index()
+        )
+        if not ok:
+            InfoBar.warning(
+                title=_("无法删除"),
+                content=msg,
+                parent=self.window(),
+                duration=4000,
+            )
 
     def _on_rows_moved(
         self,
@@ -187,26 +335,105 @@ class GroupList(QWidget, RetranslatableMixin):
 
         Qt 的 dest_child 是插入位置：向下移动时，源行被移除后目标索引要 -1。
         这里只支持单行移动；多行选择已禁用。
+        只允许同一父节点内的重排；跨父拖动直接刷新还原。
         """
         if self._syncing_drag_order:
             return
         if source_start != source_end:
             self._refresh()
             return
+        flat = self._flatten()
+        if not (0 <= source_start < len(flat)):
+            return
+        source_group = flat[source_start][0]
+        parent = self._state.parent_of(source_group)
+        siblings = (
+            self._state.groups()
+            if parent is None
+            else parent[0].children
+        )
+        source_row_in_siblings = self._index_of(siblings, source_group)
+        if source_row_in_siblings < 0:
+            self._refresh()
+            return
+
         old = source_start
         new = dest_child
         if dest_child > source_start:
             new = dest_child - 1
         if old == new:
             return
+        dest_group = flat[new][0] if 0 <= new < len(flat) else None
+        if dest_group is None:
+            self._refresh()
+            return
+        dest_parent = self._state.parent_of(dest_group)
+        if (parent is None) != (dest_parent is None):
+            self._refresh()
+            return
+        if parent is not None and dest_parent is not None and parent[0] is not dest_parent[0]:
+            self._refresh()
+            return
+
         self._syncing_drag_order = True
         try:
-            self._state.move_group(old, new)
+            if parent is None:
+                self._state.move_group(old, new)
+            else:
+                siblings_list = parent[0].children
+                src_idx = self._index_of(siblings_list, source_group)
+                dst_idx = self._index_of(siblings_list, dest_group)
+                if src_idx < 0 or dst_idx < 0:
+                    return
+                item = siblings_list.pop(src_idx)
+                siblings_list.insert(dst_idx, item)
+                self._state.notify_group_mutated()
         finally:
             self._syncing_drag_order = False
 
+    @staticmethod
+    def _index_of(groups: list, target: Group) -> int:
+        for idx, g in enumerate(groups):
+            if g is target:
+                return idx
+        return -1
+
     def _on_row_changed(self, row: int) -> None:
-        self._state.set_current_group(row)
+        group = self._group_at_row(row)
+        if group is not None:
+            self._state.set_current_group_ref(group)
+
+    def _node_text(self, group: Group, depth: int) -> str:
+        slots = group.slots
+        slot = self._state.current_slot() if self._state.current_group() is group else None
+        var_text = ""
+        if slot is not None and slot.var:
+            var_text = slot.var
+        elif slots:
+            var_text = slots[0].var
+        stage_n = len(slot.stages) if slot is not None else (len(slots[0].stages) if slots else 0)
+        member_n = len(slot.members) if slot is not None else (len(slots[0].members) if slots else 0)
+        suffix = f"{stage_n} 档 · {member_n} 成员"
+        indent = "    " * depth
+        back_text = (
+            _(" · back {back}").format(back=group.back)
+            if group.back else ""
+        )
+        mounting = ""
+        parent = self._state.parent_of(group)
+        if parent is not None and len(group.slots) > 1:
+            mounting = _(" · {n} 挂载点").format(n=len(group.slots))
+        elif parent is not None:
+            mounting = _(" · 1 挂载点")
+        return _("{indent}{name} · {key}{back} · {var}{mounting} · {suffix}").format(
+            indent=indent,
+            name=group.name,
+            key=group.key,
+            back=back_text,
+            var=var_text or _("(无变量)"),
+            mounting=mounting,
+            suffix=suffix,
+        )
 
     def _refresh(self) -> None:
         self.list.blockSignals(True)
@@ -217,35 +444,62 @@ class GroupList(QWidget, RetranslatableMixin):
             groups,
             tuple(doc.source_section_names) if doc is not None else (),
         )
-        for index, group in enumerate(groups):
-            stage_n = len(group.stages)
-            member_n = len(group.members)
-            back_text = (
-                _(" · back {back}").format(back=group.back)
-                if group.back else ""
-            )
-            text = _("{name} · {key}{back} · {var} · {n} 档 · {m} 成员").format(
-                name=group.name,
-                key=group.key,
-                back=back_text,
-                var=group.var,
-                n=stage_n,
-                m=member_n,
-            )
+        flat = self._flatten()
+        for index, (group, depth) in enumerate(flat):
+            text = self._node_text(group, depth)
             item = QListWidgetItem(text)
-            conflict_name = conflicts.get(index)
-            if conflict_name is not None:
+            conflict_names = {
+                name for (gid, _sidx), name in conflicts.items() if gid == id(group)
+            }
+            if conflict_names:
                 warning = _("将生成重复 Section：[{section}]").format(
-                    section=conflict_name
+                    section="、".join(sorted(conflict_names, key=str.casefold))
                 )
                 item.setForeground(QColor("#e81123"))
                 item.setToolTip(warning)
             self.list.addItem(item)
         self.list.blockSignals(False)
         self._refresh_selection(self._state.current_index())
+        self.btn_new_child.setEnabled(self._state.current_group() is not None)
 
     def _refresh_selection(self, idx: int) -> None:
-        if 0 <= idx < self.list.count():
-            self.list.setCurrentRow(idx)
-        else:
+        """按当前组对象在扁平列表里定位并高亮。"""
+        current = self._state.current_group()
+        if current is None:
             self.list.setCurrentRow(-1)
+            return
+        flat = self._flatten()
+        for row, (group, _depth) in enumerate(flat):
+            if group is current:
+                self.list.setCurrentRow(row)
+                return
+        self.list.setCurrentRow(-1)
+
+
+class _ChildStageDialog(MessageBoxBase):
+    """选择挂载/新建子组挂到父组的哪个档位。"""
+
+    def __init__(self, stages: list[int], parent_name: str, parent=None) -> None:
+        from qfluentwidgets import ComboBox, SubtitleLabel
+        super().__init__(parent)
+        self._stage = stages[0]
+        self.titleLabel = SubtitleLabel(
+            _("选择挂在「{name}」的哪个档位：").format(name=parent_name)
+        )
+        self.viewLayout.addWidget(self.titleLabel)
+        self.combo = ComboBox(self)
+        for i in stages:
+            self.combo.addItem(_("档 {n}").format(n=i))
+        if stages:
+            self.combo.setCurrentIndex(0)
+        self.combo.currentIndexChanged.connect(self._on_index)
+        self.viewLayout.addWidget(self.combo)
+        self.yesButton.setText(_("确定"))
+        self.cancelButton.setText(_("取消"))
+        self.widget.setMinimumWidth(360)
+
+    def _on_index(self, idx: int) -> None:
+        self._stage = idx
+
+    def selected_stage(self) -> int:
+        return self._stage

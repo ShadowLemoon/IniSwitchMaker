@@ -17,8 +17,8 @@ from app.core import project
 from app.core.ini_parser import parse_ini
 from app.core.ini_writer import (
     group_key_section_conflicts,
-    group_key_section_name,
     render_full_ini,
+    slot_key_section_name,
 )
 from app.core.migrator import apply_migration, member_key
 from app.core.preview import render_group_snippet
@@ -29,6 +29,8 @@ from app.models import (
     Group,
     IniDocument,
     SimpleSkipMember,
+    StageSlot,
+    SwitchMember,
 )
 from app.ui.editor_page import EditorPage
 from app.ui.parts_pool import PartsPool
@@ -50,19 +52,36 @@ def make_doc(
     )
 
 
+def legacy_group(
+    name: str,
+    key: str,
+    var: str,
+    members: list[SwitchMember] | None = None,
+    stages: list[list[int]] | None = None,
+    back: str = "",
+) -> Group:
+    """构造单挂载点的旧形态组（等价于旧 Group 构造签名）。"""
+    return Group(
+        name=name,
+        key=key,
+        back=back,
+        slots=[StageSlot(var=var, members=list(members or []), stages=list(stages or []))],
+    )
+
+
 class GroupKeyTests(unittest.TestCase):
     def test_back_is_written_immediately_after_key_and_parsed(self) -> None:
-        group = Group(
-            name="分组 3",
-            key="VK_RIGHT",
-            var="$switch3",
+        group = legacy_group(
+            "分组 3",
+            "VK_RIGHT",
+            "$switch3",
             stages=[[]],
             back="VK_LEFT",
         )
         text = render_full_ini(make_doc(), [group])
         normalized = text.replace("\r\n", "\n")
         self.assertIn(
-            "[Key3]\ncondition = $active == 1\nkey = VK_RIGHT\n"
+            "[Keyswitch3]\ncondition = $active == 1\nkey = VK_RIGHT\n"
             "back = VK_LEFT\ntype = cycle",
             normalized,
         )
@@ -75,12 +94,12 @@ class GroupKeyTests(unittest.TestCase):
         self.assertEqual(parsed.key_bindings[0].back, "VK_LEFT")
 
     def test_empty_back_is_not_written(self) -> None:
-        group = Group("Body", "VK_RIGHT", "$body", stages=[[]])
+        group = legacy_group("Body", "VK_RIGHT", "$body", stages=[[]])
         text = render_full_ini(make_doc(), [group])
         self.assertNotIn("\nback =", text.replace("\r\n", "\n"))
 
     def test_preview_uses_same_normalized_section_name(self) -> None:
-        group = Group(
+        group = legacy_group(
             "分组 3",
             "VK_RIGHT",
             "$switch3",
@@ -88,25 +107,29 @@ class GroupKeyTests(unittest.TestCase):
             stages=[[0]],
             back="VK_LEFT",
         )
-        self.assertEqual(group_key_section_name(group, 0), "Key3")
+        self.assertEqual(slot_key_section_name(group.slots[0]), "Keyswitch3")
         snippet = render_group_snippet(group, 0)
-        self.assertTrue(snippet.startswith("[Key3]\n"))
+        self.assertTrue(snippet.startswith("[Keyswitch3]\n"))
         self.assertIn("key = VK_RIGHT\nback = VK_LEFT\ntype = cycle", snippet)
+
+    def test_key_section_name_comes_from_var_not_group_name(self) -> None:
+        group = legacy_group("分组 3", "VK_RIGHT", "$chest", stages=[[]])
+        self.assertEqual(slot_key_section_name(group.slots[0]), "Keychest")
 
     def test_normalized_duplicate_sections_are_reported_and_blocked(self) -> None:
         groups = [
-            Group("分组 3", "VK_RIGHT", "$switch3", stages=[[]]),
-            Group("3", "VK_LEFT", "$switch4", stages=[[]]),
+            legacy_group("分组 3", "VK_RIGHT", "$switch3", stages=[[]]),
+            legacy_group("3", "VK_LEFT", "$switch3", stages=[[]]),
         ]
         self.assertEqual(
             group_key_section_conflicts(groups),
-            {0: "Key3", 1: "Key3"},
+            {(id(groups[0]), 0): "Keyswitch3", (id(groups[1]), 0): "Keyswitch3"},
         )
-        with self.assertRaisesRegex(ValueError, r"\[Key3\]"):
+        with self.assertRaisesRegex(ValueError, r"\[Keyswitch3\]"):
             render_full_ini(make_doc(), groups)
 
     def test_draft_group_without_stages_does_not_report_section_conflict(self) -> None:
-        group = Group("Group1", "VK_RIGHT", "$switch1")
+        group = legacy_group("Group1", "VK_RIGHT", "$switch1")
         doc = make_doc(["[KeyGroup1]", "key = VK_F1"])
         self.assertEqual(
             group_key_section_conflicts([group], ("KeyGroup1",)),
@@ -115,13 +138,13 @@ class GroupKeyTests(unittest.TestCase):
         render_full_ini(doc, [group])
 
     def test_generated_section_conflict_with_source_ini_is_reported(self) -> None:
-        group = Group("分组 3", "VK_RIGHT", "$switch3", stages=[[]])
-        doc = make_doc(["[Key3]", "key = VK_F1"])
+        group = legacy_group("分组 3", "VK_RIGHT", "$switch3", stages=[[]])
+        doc = make_doc(["[Keyswitch3]", "key = VK_F1"])
         self.assertEqual(
-            group_key_section_conflicts([group], ("Key3",)),
-            {0: "Key3"},
+            group_key_section_conflicts([group], ("Keyswitch3",)),
+            {(id(group), 0): "Keyswitch3"},
         )
-        with self.assertRaisesRegex(ValueError, r"\[Key3\]"):
+        with self.assertRaisesRegex(ValueError, r"\[Keyswitch3\]"):
             render_full_ini(doc, [group])
 
     def test_project_round_trip_preserves_back(self) -> None:
@@ -130,7 +153,7 @@ class GroupKeyTests(unittest.TestCase):
             try:
                 project._PROJECT_ROOT_DEFAULT = Path(td) / "projects"
                 ini_path = Path(td) / "sample.ini"
-                group = Group(
+                group = legacy_group(
                     "Body", "VK_RIGHT", "$body", stages=[[]], back="VK_LEFT"
                 )
                 project.save_project(ini_path, "fingerprint", [group])
@@ -154,7 +177,7 @@ class GroupKeyTests(unittest.TestCase):
     def test_migration_preserves_back(self) -> None:
         old = DrawIndexedMember("TextureOverrideBody", "Body (10)", "1, 2, 3")
         new = DrawIndexedMember("TextureOverrideBody", "Body (10)", "4, 5, 6")
-        group = Group(
+        group = legacy_group(
             "Body",
             "VK_RIGHT",
             "$body",
@@ -184,7 +207,7 @@ class GroupKeyTests(unittest.TestCase):
             old_member = DrawIndexedMember(
                 "TextureOverrideBody", "Body (10)", "1, 2, 3"
             )
-            group = Group(
+            group = legacy_group(
                 "Body",
                 "VK_RIGHT",
                 "$body",
@@ -208,7 +231,7 @@ class GroupKeyTests(unittest.TestCase):
             persist.assert_not_called()
             rollback.assert_not_called()
             error.assert_called_once()
-            self.assertEqual(state.groups()[0].members, [old_member])
+            self.assertEqual(state.groups()[0].slots[0].members, [old_member])
             self.assertEqual(state.document().source_sha256, memory_doc.source_sha256)
             self.assertEqual(path.read_text(encoding="utf-8"), "[KeyBody]\nkey = VK_F1\n")
 
@@ -227,7 +250,7 @@ class GroupKeyTests(unittest.TestCase):
             old_member = DrawIndexedMember(
                 "TextureOverrideBody", "Body (10)", "1, 2, 3"
             )
-            group = Group(
+            group = legacy_group(
                 "Body",
                 "VK_RIGHT",
                 "$body",
@@ -262,7 +285,7 @@ class GroupKeyTests(unittest.TestCase):
 
             saved = path.read_text(encoding="utf-8")
             current_group = state.groups()[0]
-            self.assertEqual(current_group.members[0].raw_args, "4, 5, 6")
+            self.assertEqual(current_group.slots[0].members[0].raw_args, "4, 5, 6")
             self.assertEqual(current_group.back, "VK_LEFT")
             self.assertIn("drawindexed = 4, 5, 6", saved)
             self.assertEqual(

@@ -23,6 +23,7 @@ from app.models import (
     FixedGroup,
     Group,
     SimpleSkipMember,
+    StageSlot,
     SwitchMember,
 )
 
@@ -73,13 +74,33 @@ def _member_to_dict(member: SwitchMember) -> dict:
 
 
 def _group_to_dict(g: Group) -> dict:
+    """序列化一个组；单 slot 且无 children 时保持旧顶层格式。"""
+    if len(g.slots) == 1 and not g.children:
+        slot = g.slots[0]
+        return {
+            "name": g.name,
+            "var": slot.var,
+            "key": g.key,
+            "back": g.back,
+            "stages": list(slot.stages),
+            "members": [_member_to_dict(m) for m in slot.members],
+        }
     return {
         "name": g.name,
-        "var": g.var,
         "key": g.key,
         "back": g.back,
-        "stages": list(g.stages),
-        "members": [_member_to_dict(m) for m in g.members],
+        "slots": [_slot_to_dict(s) for s in g.slots],
+        "children": [_group_to_dict(c) for c in g.children],
+    }
+
+
+def _slot_to_dict(slot) -> dict:
+    return {
+        "parent_slot": slot.parent_slot,
+        "parent_stage": slot.parent_stage,
+        "var": slot.var,
+        "stages": list(slot.stages),
+        "members": [_member_to_dict(m) for m in slot.members],
     }
 
 
@@ -109,19 +130,116 @@ def _dict_to_member(data: dict) -> SwitchMember | None:
     )
 
 
-def _dict_to_group(d: dict) -> Group:
+def _dict_to_slot(d: dict) -> StageSlot | None:
+    if not isinstance(d, dict):
+        return None
     members = [
         member for member in (_dict_to_member(m) for m in d.get("members", []))
         if member is not None
     ]
-    return Group(
-        name=d.get("name", ""),
+    try:
+        parent_slot = int(d.get("parent_slot", 0))
+        parent_stage = int(d.get("parent_stage", 0))
+    except (TypeError, ValueError):
+        parent_slot, parent_stage = 0, 0
+    return StageSlot(
+        parent_slot=max(parent_slot, 0),
+        parent_stage=max(parent_stage, 0),
         var=d.get("var", ""),
-        key=d.get("key", ""),
-        stages=[list(stage) for stage in d.get("stages", [])],
         members=members,
-        back=d.get("back", ""),
+        stages=[list(stage) for stage in d.get("stages", [])],
     )
+
+
+def _dict_to_group(d: dict, parent_slot_count: int = 0) -> Group | None:
+    """递归加载一个组。
+
+    旧格式（顶层 var/members/stages）构造单个 slot（parent_slot=0, parent_stage=0）。
+    新格式读取 slots / children。
+    子组的非法 parent_slot（越界、重复）在加载时丢弃该 slot；
+    子组全部 slot 非法时丢弃该子组。根组（parent_slot_count=0）不校验 parent_slot。
+    缺失或重复的 var 按序号补齐，保证唯一。
+    """
+    if not isinstance(d, dict):
+        return None
+    name = d.get("name", "")
+    key = d.get("key", "")
+    back = d.get("back", "")
+    group = Group(name=name, key=key, back=back)
+    is_root = parent_slot_count == 0
+
+    if "slots" in d:
+        slots_raw = d.get("slots", [])
+        if isinstance(slots_raw, list):
+            if is_root:
+                for raw in slots_raw:
+                    slot = _dict_to_slot(raw)
+                    if slot is not None:
+                        group.slots.append(slot)
+            else:
+                used_mounts: set[tuple[int, int]] = set()
+                for raw in slots_raw:
+                    if not isinstance(raw, dict):
+                        continue
+                    slot = _dict_to_slot(raw)
+                    if slot is None:
+                        continue
+                    if slot.parent_slot >= parent_slot_count:
+                        continue
+                    mount = (slot.parent_slot, slot.parent_stage)
+                    if mount in used_mounts:
+                        continue
+                    used_mounts.add(mount)
+                    group.slots.append(slot)
+    else:
+        # 旧格式：顶层 var/members/stages 构造根 slot
+        members = [
+            member for member in (_dict_to_member(m) for m in d.get("members", []))
+            if member is not None
+        ]
+        group.slots.append(StageSlot(
+            parent_slot=0,
+            parent_stage=0,
+            var=d.get("var", ""),
+            members=members,
+            stages=[list(stage) for stage in d.get("stages", [])],
+        ))
+
+    children_raw = d.get("children", [])
+    if isinstance(children_raw, list):
+        child_parent_slot_count = max(len(group.slots), 1)
+        for raw in children_raw:
+            child = _dict_to_group(raw, parent_slot_count=child_parent_slot_count)
+            if child is not None and child.slots:
+                group.children.append(child)
+
+    if not group.slots:
+        return None
+    _ensure_unique_vars(group)
+    return group
+
+
+def _ensure_unique_vars(group: Group) -> None:
+    """同一组内 slot var 缺失或重复时按序号补齐（如 $switch1、$switch2）。
+
+    第一个出现的合法 var 保留；空值与重复值补齐新名。
+    """
+    seen: set[str] = set()
+    counter = 1
+    for slot in group.slots:
+        var = slot.var if isinstance(slot.var, str) else ""
+        if var.startswith("$") and var not in seen:
+            seen.add(var)
+            continue
+        candidate = f"$switch{counter}"
+        counter += 1
+        while candidate in seen:
+            candidate = f"$switch{counter}"
+            counter += 1
+        slot.var = candidate
+        seen.add(candidate)
+    for child in group.children:
+        _ensure_unique_vars(child)
 
 
 def save_project(
@@ -206,15 +324,29 @@ def load_project(
             if isinstance(member, SimpleSkipMember):
                 by_section.setdefault(member.section.casefold(), member)
         for group in groups:
-            for member in group.members:
-                if isinstance(member, SimpleSkipMember):
-                    by_section.setdefault(member.section.casefold(), member)
+            for slot in group.slots:
+                for member in slot.members:
+                    if isinstance(member, SimpleSkipMember):
+                        by_section.setdefault(member.section.casefold(), member)
+            _collect_slot_simple_skips(group, by_section)
         simple_skips = list(by_section.values())
     except (TypeError, ValueError, KeyError):
         return None
     game = str(data.get("game", "auto"))
     fp = str(data.get("parts_fingerprint", ""))
     return groups, fixed_group, simple_skips, game, fp
+
+
+def _collect_slot_simple_skips(
+    group: Group,
+    by_section: dict[str, SimpleSkipMember],
+) -> None:
+    for child in group.children:
+        for slot in child.slots:
+            for member in slot.members:
+                if isinstance(member, SimpleSkipMember):
+                    by_section.setdefault(member.section.casefold(), member)
+        _collect_slot_simple_skips(child, by_section)
 
 
 @dataclasses.dataclass(frozen=True)

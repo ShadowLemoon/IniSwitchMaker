@@ -11,7 +11,6 @@ from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import ComboBox, PlainTextEdit, StrongBodyLabel
 
 from app.core.ini_writer import render_full_ini
-from app.core.preview import render_group_snippet
 from app.i18n.core import _
 from app.i18n.retranslatable import RetranslatableMixin
 from app.ui.state import AppState
@@ -27,6 +26,7 @@ class PreviewPanel(QWidget, RetranslatableMixin):
         self._build_ui()
         self._state.groups_changed.connect(self._refresh)
         self._state.current_group_changed.connect(lambda _i: self._refresh())
+        self._state.current_slot_changed.connect(lambda _i: self._refresh())
         self._state.document_changed.connect(lambda _d: self._refresh())
         self._state.game_changed.connect(lambda _g: self._refresh())
         self._bind_i18n()
@@ -79,12 +79,26 @@ class PreviewPanel(QWidget, RetranslatableMixin):
 
     def _refresh_group_snippet(self) -> None:
         g = self._state.current_group()
-        if g is None:
+        slot = self._state.current_slot()
+        if g is None or slot is None:
             self.edit.setPlainText(_("; 尚未选择切换组"))
             return
-        self.edit.setPlainText(
-            render_group_snippet(g, self._state.current_index())
-        )
+        path_cond = self._slot_path_condition(g, slot)
+        from app.core.preview import render_slot_at_path
+        self.edit.setPlainText(render_slot_at_path(g, slot, path_cond))
+
+    def _slot_path_condition(self, group, slot) -> str:
+        """从根到 (group, slot) 的路径条件（不含 $active）。"""
+        groups = self._state.groups()
+        for idx, own_slot in enumerate(group.slots):
+            if own_slot is slot:
+                slot_index = idx
+                break
+        else:
+            return ""
+        from app.core.ini_writer import slot_path_conditions
+        paths = slot_path_conditions(groups)
+        return paths.get((id(group), slot_index), "")
 
     def _refresh_full_file(self) -> None:
         doc = self._state.document()
