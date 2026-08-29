@@ -92,7 +92,7 @@ class MigrationMappingDialog(MessageBoxBase, RetranslatableMixin):
             for candidate in change.candidates:
                 combo.addItem("")
                 options.append(candidate.member)
-            combo.setCurrentIndex(0)
+            combo.setCurrentIndex(1 if len(change.candidates) == 1 else 0)
             self._combos.append(combo)
             self._options.append(options)
             row.addWidget(combo, 1)
