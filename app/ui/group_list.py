@@ -168,22 +168,16 @@ class GroupList(QWidget, RetranslatableMixin):
 
     def _on_new_child(self) -> None:
         g = self._state.current_group()
-        if g is None or not g.slots:
+        slot = self._state.current_slot()
+        if g is None or slot is None:
             return
-        slot = g.slots[0]
-        # 找出候选池非空且未挂子组的档位
-        available = [
-            i for i, stage in enumerate(slot.stages)
-            if stage and not any(
-                s.parent_slot == 0 and s.parent_stage == i
-                for child in g.children
-                for s in child.slots
-            )
-        ]
+        parent_slot_index = self._state.current_slot_index()
+        # 同一父档可并列多个子组，只要仍有未被其他分支占用的成员。
+        available = self._state.available_child_stages(g, parent_slot_index)
         if not available:
             InfoBar.warning(
                 title=_("无法新建子组"),
-                content=_("当前组的挂载点没有候选池非空且未占用的档位。"),
+                content=_("当前挂载点没有仍含未使用部件的档位。"),
                 parent=self.window(),
                 duration=4000,
             )
@@ -191,7 +185,11 @@ class GroupList(QWidget, RetranslatableMixin):
         dlg = _ChildStageDialog(available, g.name, self.window())
         if not dlg.exec():
             return
-        child = self._state.add_child_group(g, dlg.selected_stage())
+        child = self._state.add_child_group(
+            g,
+            parent_slot_index,
+            dlg.selected_stage(),
+        )
         if child is None:
             InfoBar.warning(
                 title=_("无法新建子组"),
@@ -237,9 +235,13 @@ class GroupList(QWidget, RetranslatableMixin):
     def _add_slot_for(self, group: Group) -> None:
         self._state.set_current_group_ref(group)
         parent = self._state.parent_of(group)
-        if parent is None:
+        current_slot = self._state.current_slot()
+        if parent is None or current_slot is None:
             return
-        parent_group, parent_slot_index = parent
+        parent_group, _child_index = parent
+        parent_slot_index = current_slot.parent_slot
+        if not (0 <= parent_slot_index < len(parent_group.slots)):
+            return
         parent_slot = parent_group.slots[parent_slot_index]
         available = [
             i for i, stage in enumerate(parent_slot.stages)

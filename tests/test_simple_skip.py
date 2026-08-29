@@ -435,7 +435,7 @@ class SimpleSkipTests(unittest.TestCase):
             project._PROJECT_ROOT_DEFAULT = old_root
 
         self.assertEqual(payload["format_version"], 2)
-        self.assertEqual(payload["groups"][0]["members"], [
+        self.assertEqual(payload["groups"][0]["slots"][0]["members"], [
             {
                 "kind": "drawindexed",
                 "section": "TextureOverrideBody",

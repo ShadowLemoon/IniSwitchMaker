@@ -313,12 +313,14 @@ class AppState(QObject):
         仅子组有意义；根组恒 1 个挂载点。空档位（候选池为空）不能建挂载点。
         """
         g = self.current_group()
-        if g is None:
+        current_slot = self.current_slot()
+        if g is None or current_slot is None:
             return False
         parent = self.parent_of(g)
         if parent is None:
             return False  # 根组不允许加挂载点
-        parent_group, parent_slot_index = parent
+        parent_group, _child_index = parent
+        parent_slot_index = current_slot.parent_slot
         if not (0 <= parent_slot_index < len(parent_group.slots)):
             return False
         parent_slot = parent_group.slots[parent_slot_index]
@@ -339,31 +341,70 @@ class AppState(QObject):
         self.current_slot_changed.emit(self._current_slot)
         return True
 
-    def add_child_group(self, parent: Group, parent_stage: int) -> Group | None:
-        """创建子组并挂载到父组 (slot0, parent_stage)。
+    def available_child_stages(
+        self,
+        parent: Group,
+        parent_slot_index: int,
+    ) -> list[int]:
+        """返回仍有成员可分配给新并列子组的父档位。
 
-        空档位（候选池为空）不能建挂载点；同一父档不能挂两次。
-        返回新建的子组；失败返回 None。
+        父组及其祖先链中的成员是新子组的候选来源；已被现有子分支、
+        其他根分支或常显占用的成员不可再次分配。
         """
-        parent_slot = parent.slots[0] if parent.slots else None
-        if parent_slot is None:
-            return None
-        if not (0 <= parent_stage < len(parent_slot.stages)):
-            return None
-        if not parent_slot.stages[parent_stage]:
-            return None
-        # 父组是顶层或子组都在本组子树里，检查同一父档是否已挂子组
-        already = any(
-            s.parent_slot == 0 and s.parent_stage == parent_stage
-            for child in parent.children
-            for s in child.slots
-        )
-        if already:
+        if not (0 <= parent_slot_index < len(parent.slots)):
+            return []
+        parent_path = self.find_group_path(self._groups, parent)
+        if parent_path is None:
+            return []
+
+        def member_is_available(member: SwitchMember) -> bool:
+            if self.is_fixed_member(member):
+                return False
+            for owner, owner_slot in self.iter_all_slots(self._groups):
+                if not any(same_member(existing, member) for existing in owner_slot.members):
+                    continue
+                owner_path = self.find_group_path(self._groups, owner)
+                if owner_path is None:
+                    continue
+                owner_is_ancestor = (
+                    len(owner_path) <= len(parent_path)
+                    and all(a is b for a, b in zip(owner_path, parent_path))
+                )
+                if not owner_is_ancestor:
+                    return False
+            return True
+
+        parent_slot = parent.slots[parent_slot_index]
+        available: list[int] = []
+        for stage_index, stage in enumerate(parent_slot.stages):
+            if any(
+                0 <= member_index < len(parent_slot.members)
+                and member_is_available(parent_slot.members[member_index])
+                for member_index in stage
+            ):
+                available.append(stage_index)
+        return available
+
+    def add_child_group(
+        self,
+        parent: Group,
+        parent_slot_index: int,
+        parent_stage: int,
+    ) -> Group | None:
+        """创建子组并挂载到父组指定的 (slot, stage)。
+
+        同一父档允许并列多个子组；只有该档仍有未被其他分支占用的成员时
+        才能创建。返回新建的子组；失败返回 None。
+        """
+        if parent_stage not in self.available_child_stages(parent, parent_slot_index):
             return None
         child = Group(
             name=self._next_child_name(parent),
             key=self._next_key(),
-            slots=[StageSlot(parent_slot=0, parent_stage=parent_stage)],
+            slots=[StageSlot(
+                parent_slot=parent_slot_index,
+                parent_stage=parent_stage,
+            )],
         )
         child.slots[0].var = self._next_var_for(child)
         parent.children.append(child)
@@ -481,7 +522,8 @@ class AppState(QObject):
         parent = self.parent_of(group)
         if parent is None:
             return []  # 根组：由调用方显示全部（见 PoolController）
-        parent_group, parent_slot_index = parent
+        parent_group, _child_index = parent
+        parent_slot_index = slot.parent_slot
         if not (0 <= parent_slot_index < len(parent_group.slots)):
             return []
         parent_slot = parent_group.slots[parent_slot_index]

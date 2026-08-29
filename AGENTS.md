@@ -40,6 +40,7 @@ IniSwitchMaker 是面向 Windows 的 3DMigoto INI 切换组桌面编辑器，使
 - 常显成员统一由独立 `FixedGroup` 聚合。`FixedGroup` 不是普通 `Group`，不具有按键、变量和档位，也不对应真实 INI Section。
 - 运行时接口传递完整 `FixedGroup`；不要重新引入分散的裸 `fixed_members` 列表或让 UI、Writer、迁移各自维护常显特殊分支。
 - 一个成员可以出现在同一条祖先链的多个节点中（父档勾选 + 子组勾选），但不得跨链出现；常显成员与整棵树互斥。归属查询和变更统一经过 `AppState.member_owner()`、`member_position()`、`toggle_fixed_member()`、`add_member_to_current_group()` 等状态 API，不要在面板中各自拼接列表判断。
+- 同一父挂载档允许并列多个子组；新子组只能使用该父档尚未被其他子分支占用的成员，同级子组之间继续遵守跨链互斥。
 - 前端正常状态不会产生同一成员同时属于切换组和常显的工程；不要为这种不存在的历史状态增加猜测性的“普通组优先”迁移或自动去重规则。
 
 ## 工程 JSON 兼容

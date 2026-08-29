@@ -168,6 +168,48 @@ class NestedWriterTests(unittest.TestCase):
         self.assertIn("if $shoes == 0 && $leg1 == 0\n    ; 身体 (10)", normalized)
         self.assertNotIn("if $shoes == 0\n    ; 身体 (10)", normalized)
 
+    def test_parallel_children_split_one_parent_stage(self) -> None:
+        body = draw("TextureOverrideBody", "身体 (10)", "1, 0, 0")
+        hat = draw("TextureOverrideBody", "帽子 (20)", "2, 0, 0")
+        coat = draw("TextureOverrideBody", "外套 (30)", "3, 0, 0")
+        root = Group("根", "VK_UP")
+        root.slots = [
+            StageSlot(var="$root", members=[body, hat, coat], stages=[[0, 1, 2]])
+        ]
+        first = Group("身体", "VK_LEFT")
+        first.slots = [
+            StageSlot(parent_slot=0, parent_stage=0, var="$bodyChild",
+                      members=[body], stages=[[0]])
+        ]
+        second = Group("帽子", "VK_RIGHT")
+        second.slots = [
+            StageSlot(parent_slot=0, parent_stage=0, var="$hatChild",
+                      members=[hat], stages=[[0]])
+        ]
+        root.children = [first, second]
+        raw = [
+            "[TextureOverrideBody]", "hash = abc",
+            "; 身体 (10)", "drawindexed = 1, 0, 0",
+            "; 帽子 (20)", "drawindexed = 2, 0, 0",
+            "; 外套 (30)", "drawindexed = 3, 0, 0", "",
+        ]
+
+        normalized = render_full_ini(make_doc(raw), [root]).replace("\r\n", "\n")
+
+        self.assertIn(
+            "[KeybodyChild]\ncondition = $active == 1 && $root == 0",
+            normalized,
+        )
+        self.assertIn(
+            "[KeyhatChild]\ncondition = $active == 1 && $root == 0",
+            normalized,
+        )
+        self.assertIn("if $root == 0\n    ; 外套 (30)", normalized)
+        self.assertIn("if $root == 0 && $bodyChild == 0\n    ; 身体 (10)", normalized)
+        self.assertIn("if $root == 0 && $hatChild == 0\n    ; 帽子 (20)", normalized)
+        self.assertNotIn("if $root == 0\n    ; 身体 (10)", normalized)
+        self.assertNotIn("if $root == 0\n    ; 帽子 (20)", normalized)
+
     def test_mount_points_may_have_different_stage_counts(self) -> None:
         body = draw("TextureOverrideBody", "身体 (10)", "1, 0, 0")
         a = draw("TextureOverrideBody", "A (11)", "2, 0, 0")
@@ -355,6 +397,76 @@ class NestedProjectTests(unittest.TestCase):
         self.assertEqual(leg.slots[0].var, "$leg1")
         self.assertEqual(leg.slots[1].var, "$leg2")
 
+    def test_leaf_children_preserve_mount_when_saved(self) -> None:
+        body = draw("TextureOverrideBody", "身体 (10)", "1, 0, 0")
+        hat = draw("TextureOverrideBody", "帽子 (20)", "2, 0, 0")
+        root = Group("根组", "VK_UP")
+        root.slots = [StageSlot(var="$root", members=[body, hat], stages=[[0], [1]])]
+        first = Group("子组 1", "VK_LEFT")
+        first.slots = [StageSlot(parent_slot=0, parent_stage=0, var="$first")]
+        second = Group("子组 2", "VK_RIGHT")
+        second.slots = [StageSlot(parent_slot=0, parent_stage=1, var="$second")]
+        root.children = [first, second]
+
+        old_root = project._PROJECT_ROOT_DEFAULT
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                project._PROJECT_ROOT_DEFAULT = Path(td) / "projects"
+                ini_path = Path(td) / "sample.ini"
+                target = project.save_project(ini_path, "fp", [root])
+                payload = json.loads(target.read_text(encoding="utf-8"))
+                loaded = project.load_project(ini_path)
+        finally:
+            project._PROJECT_ROOT_DEFAULT = old_root
+
+        child_payloads = payload["groups"][0]["children"]
+        self.assertIn("slots", child_payloads[0])
+        self.assertIn("slots", child_payloads[1])
+        self.assertEqual(child_payloads[1]["slots"][0]["parent_stage"], 1)
+        self.assertIsNotNone(loaded)
+        groups, *_ = loaded
+        self.assertEqual(groups[0].children[0].slots[0].parent_stage, 0)
+        self.assertEqual(groups[0].children[1].slots[0].parent_stage, 1)
+
+    def test_parallel_children_same_mount_round_trip(self) -> None:
+        body = draw("TextureOverrideBody", "身体 (10)", "1, 0, 0")
+        hat = draw("TextureOverrideBody", "帽子 (20)", "2, 0, 0")
+        root = Group("根组", "VK_UP")
+        root.slots = [StageSlot(var="$root", members=[body, hat], stages=[[0, 1]])]
+        first = Group("子组 1", "VK_LEFT")
+        first.slots = [
+            StageSlot(parent_slot=0, parent_stage=0, var="$first",
+                      members=[body], stages=[[0]])
+        ]
+        second = Group("子组 2", "VK_RIGHT")
+        second.slots = [
+            StageSlot(parent_slot=0, parent_stage=0, var="$second",
+                      members=[hat], stages=[[0]])
+        ]
+        root.children = [first, second]
+
+        old_root = project._PROJECT_ROOT_DEFAULT
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                project._PROJECT_ROOT_DEFAULT = Path(td) / "projects"
+                ini_path = Path(td) / "sample.ini"
+                project.save_project(ini_path, "fp", [root])
+                loaded = project.load_project(ini_path)
+        finally:
+            project._PROJECT_ROOT_DEFAULT = old_root
+
+        self.assertIsNotNone(loaded)
+        groups, *_ = loaded
+        children = groups[0].children
+        self.assertEqual(len(children), 2)
+        self.assertEqual(
+            [(child.slots[0].parent_slot, child.slots[0].parent_stage)
+             for child in children],
+            [(0, 0), (0, 0)],
+        )
+        self.assertEqual(children[0].slots[0].members[0].label, "身体 (10)")
+        self.assertEqual(children[1].slots[0].members[0].label, "帽子 (20)")
+
     def test_legacy_flat_format_loads_as_single_slot(self) -> None:
         old_root = project._PROJECT_ROOT_DEFAULT
         target = None
@@ -392,7 +504,7 @@ class NestedProjectTests(unittest.TestCase):
         self.assertEqual(groups[0].slots[0].var, "$body")
         self.assertEqual(groups[0].slots[0].members[0].label, "Body (10)")
 
-    def test_flat_single_slot_still_written_in_legacy_shape(self) -> None:
+    def test_flat_single_slot_is_written_in_slots_shape(self) -> None:
         group = Group("Body", "VK_RIGHT")
         group.slots = [StageSlot(var="$body", members=[], stages=[[]])]
         old_root = project._PROJECT_ROOT_DEFAULT
@@ -404,8 +516,10 @@ class NestedProjectTests(unittest.TestCase):
                 payload = json.loads(target.read_text(encoding="utf-8"))
         finally:
             project._PROJECT_ROOT_DEFAULT = old_root
-        self.assertIn("var", payload["groups"][0])
-        self.assertNotIn("slots", payload["groups"][0])
+        saved = payload["groups"][0]
+        self.assertNotIn("var", saved)
+        self.assertEqual(saved["slots"][0]["var"], "$body")
+        self.assertEqual(saved["children"], [])
 
     def test_invalid_parent_stage_is_dropped_on_load(self) -> None:
         old_root = project._PROJECT_ROOT_DEFAULT
@@ -564,6 +678,68 @@ class NestedStateTests(unittest.TestCase):
         self.assertTrue(self.state.add_member_to_current_group(self.body))
         self.assertFalse(self.state.add_member_to_current_group(self.hat))
 
+    def test_second_sibling_candidates_use_slot_mount_not_child_index(self) -> None:
+        self.shoes.slots[0].members = [self.body, self.hat]
+        self.shoes.slots[0].stages = [[0], [1]]
+        first = Group("子组 1", "VK_LEFT")
+        first.slots = [StageSlot(parent_slot=0, parent_stage=0, var="$first")]
+        second = Group("子组 2", "VK_RIGHT")
+        second.slots = [StageSlot(parent_slot=0, parent_stage=1, var="$second")]
+        self.shoes.children = [first, second]
+
+        self.state.set_current_group_ref(second)
+
+        self.assertEqual(
+            [member.label for member in self.state.candidate_members()],
+            ["帽子 (20)"],
+        )
+        self.assertTrue(self.state.add_member_to_current_group(self.hat))
+
+    def test_add_child_group_targets_explicit_parent_mount(self) -> None:
+        self.shoes.slots[0].stages = [[0], [1]]
+        leg = Group("腿", "VK_DOWN")
+        leg.slots = [
+            StageSlot(parent_slot=0, parent_stage=0, var="$leg1",
+                      members=[self.body], stages=[[0]]),
+            StageSlot(parent_slot=0, parent_stage=1, var="$leg2",
+                      members=[self.hat], stages=[[0]]),
+        ]
+        self.shoes.children = [leg]
+
+        child = self.state.add_child_group(leg, 1, 0)
+
+        self.assertIsNotNone(child)
+        self.assertEqual(child.slots[0].parent_slot, 1)
+        self.assertEqual(child.slots[0].parent_stage, 0)
+        self.assertIs(self.state.current_group(), child)
+        self.assertEqual(
+            [member.label for member in self.state.candidate_members()],
+            ["帽子 (20)"],
+        )
+        self.assertIsNotNone(self.state.add_child_group(leg, 1, 0))
+
+    def test_parallel_children_use_only_unclaimed_parent_members(self) -> None:
+        self.shoes.slots[0].stages = [[0, 1]]
+
+        first = self.state.add_child_group(self.shoes, 0, 0)
+        self.assertIsNotNone(first)
+        self.assertTrue(self.state.add_member_to_current_group(self.body))
+        self.assertEqual(self.state.available_child_stages(self.shoes, 0), [0])
+
+        second = self.state.add_child_group(self.shoes, 0, 0)
+        self.assertIsNotNone(second)
+        self.assertEqual(
+            [member.label for member in self.state.candidate_members()],
+            ["身体 (10)", "帽子 (20)"],
+        )
+        self.assertTrue(self.state.is_managed_in_current_mount(self.body))
+        self.assertFalse(self.state.add_member_to_current_group(self.body))
+        self.assertFalse(self.state.is_managed_in_current_mount(self.hat))
+        self.assertTrue(self.state.add_member_to_current_group(self.hat))
+
+        self.assertEqual(self.state.available_child_stages(self.shoes, 0), [])
+        self.assertIsNone(self.state.add_child_group(self.shoes, 0, 0))
+
     def test_empty_stage_cannot_create_mount_point(self) -> None:
         leg = Group("腿", "VK_DOWN")
         leg.slots = [StageSlot(parent_slot=0, parent_stage=0, var="$leg1", members=[],
@@ -711,7 +887,9 @@ class NestedQtTests(unittest.TestCase):
         leg = Group("腿", "VK_DOWN")
         leg.slots = [StageSlot(parent_slot=0, parent_stage=0, var="$leg1",
                                members=[body], stages=[[0]])]
-        shoes.children.append(leg)
+        hat_child = Group("帽子", "VK_RIGHT")
+        hat_child.slots = [StageSlot(parent_slot=0, parent_stage=1, var="$hat1")]
+        shoes.children.extend([leg, hat_child])
 
         sections = {
             "TextureOverrideBody": [
@@ -741,6 +919,13 @@ class NestedQtTests(unittest.TestCase):
         _app.processEvents()
         self.assertTrue(pool._section_headers["TextureOverrideHat"].isHidden())
         self.assertFalse(pool._section_headers["TextureOverrideBody"].isHidden())
+
+        # 选中第二个兄弟子组：必须按其 slot.parent_stage=1 显示 Hat，
+        # 不能把 children 索引 1 误当成父挂载点索引。
+        state.set_current_group_ref(hat_child)
+        _app.processEvents()
+        self.assertTrue(pool._section_headers["TextureOverrideBody"].isHidden())
+        self.assertFalse(pool._section_headers["TextureOverrideHat"].isHidden())
 
         # 切回根组：Hat 节恢复显示
         state.set_current_group_ref(shoes)
@@ -863,6 +1048,121 @@ class NestedQtTests(unittest.TestCase):
         self.assertFalse(pool._section_headers["TextureOverrideHat"].isHidden())
         # 表格刷新为当前挂载点的成员
         self.assertEqual(matrix.table.rowCount(), 2)  # 1 标题行 + 1 成员行
+
+    def test_new_child_uses_selected_second_mount_point(self) -> None:
+        """在第二挂载点新建子组时，挂载和候选池都来自第二挂载点。"""
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QApplication
+        from app.ui.group_list import GroupList
+        from app.ui.state import AppState
+
+        _app = QApplication.instance() or QApplication([])
+        body = draw("TextureOverrideBody", "身体 (10)", "1, 0, 0")
+        hat = draw("TextureOverrideHat", "帽子 (20)", "2, 0, 0")
+        shoes = Group("鞋", "VK_UP")
+        shoes.slots = [StageSlot(var="$shoes", members=[body, hat],
+                                 stages=[[0], [1]])]
+        leg = Group("腿", "VK_DOWN")
+        leg.slots = [
+            StageSlot(parent_slot=0, parent_stage=0, var="$leg1",
+                      members=[body], stages=[[0]]),
+            StageSlot(parent_slot=0, parent_stage=1, var="$leg2",
+                      members=[hat], stages=[[0]]),
+        ]
+        shoes.children = [leg]
+        state = AppState()
+        group_list = GroupList(state)
+        state.set_groups([shoes])
+        state.set_current_group_ref(leg)
+        state.set_current_slot(1)
+        _app.processEvents()
+
+        captured = {}
+
+        class FakeChildStageDialog:
+            def __init__(self, stages, parent_name, parent=None):
+                captured["stages"] = list(stages)
+                captured["parent_name"] = parent_name
+
+            def exec(self):
+                return True
+
+            def selected_stage(self):
+                return 0
+
+        with patch("app.ui.group_list._ChildStageDialog", FakeChildStageDialog):
+            group_list._on_new_child()
+        _app.processEvents()
+
+        self.assertEqual(captured, {"stages": [0], "parent_name": "腿"})
+        self.assertEqual(len(leg.children), 1)
+        child = leg.children[0]
+        self.assertEqual(child.slots[0].parent_slot, 1)
+        self.assertEqual(child.slots[0].parent_stage, 0)
+        self.assertIs(state.current_group(), child)
+        self.assertEqual(
+            [member.label for member in state.candidate_members()],
+            ["帽子 (20)"],
+        )
+        group_list.close()
+        group_list.deleteLater()
+        _app.processEvents()
+
+    def test_new_parallel_child_uses_remaining_parent_member(self) -> None:
+        """同一父档已有子组时，仍可为未占用成员创建并列子组。"""
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QApplication
+        from app.ui.group_list import GroupList
+        from app.ui.state import AppState
+
+        _app = QApplication.instance() or QApplication([])
+        body = draw("TextureOverrideBody", "身体 (10)", "1, 0, 0")
+        hat = draw("TextureOverrideBody", "帽子 (20)", "2, 0, 0")
+        shoes = Group("鞋", "VK_UP")
+        shoes.slots = [
+            StageSlot(var="$shoes", members=[body, hat], stages=[[0, 1]])
+        ]
+        first = Group("子组 1", "VK_LEFT")
+        first.slots = [
+            StageSlot(parent_slot=0, parent_stage=0, var="$first",
+                      members=[body], stages=[[0]])
+        ]
+        shoes.children = [first]
+        state = AppState()
+        group_list = GroupList(state)
+        state.set_groups([shoes])
+        _app.processEvents()
+
+        captured = {}
+
+        class FakeChildStageDialog:
+            def __init__(self, stages, parent_name, parent=None):
+                captured["stages"] = list(stages)
+                captured["parent_name"] = parent_name
+
+            def exec(self):
+                return True
+
+            def selected_stage(self):
+                return 0
+
+        with patch("app.ui.group_list._ChildStageDialog", FakeChildStageDialog):
+            group_list._on_new_child()
+        _app.processEvents()
+
+        self.assertEqual(captured, {"stages": [0], "parent_name": "鞋"})
+        self.assertEqual(len(shoes.children), 2)
+        second = shoes.children[1]
+        self.assertIs(state.current_group(), second)
+        self.assertTrue(state.is_managed_in_current_mount(body))
+        self.assertFalse(state.is_managed_in_current_mount(hat))
+        group_list.close()
+        group_list.deleteLater()
+        _app.processEvents()
 
     def test_child_mount_filter_hides_item_rows_not_just_sections(self) -> None:
         """子挂载点下：节内非候选条目直接隐藏（整条隐藏，不是置灰）。"""

@@ -104,8 +104,8 @@ class GroupMetaBar(QWidget, RetranslatableMixin):
             if parent is None:
                 self.slot_hint.setText(_("根挂载点"))
             else:
-                parent_group, parent_slot_index = parent
-                if 0 <= parent_slot_index < len(parent_group.slots):
+                parent_group, _child_index = parent
+                if 0 <= slot.parent_slot < len(parent_group.slots):
                     self.slot_hint.setText(
                         _("挂在 {parent} › 档 {stage}").format(
                             parent=parent_group.name,

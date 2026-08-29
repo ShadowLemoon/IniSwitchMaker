@@ -74,17 +74,7 @@ def _member_to_dict(member: SwitchMember) -> dict:
 
 
 def _group_to_dict(g: Group) -> dict:
-    """序列化一个组；单 slot 且无 children 时保持旧顶层格式。"""
-    if len(g.slots) == 1 and not g.children:
-        slot = g.slots[0]
-        return {
-            "name": g.name,
-            "var": slot.var,
-            "key": g.key,
-            "back": g.back,
-            "stages": list(slot.stages),
-            "members": [_member_to_dict(m) for m in slot.members],
-        }
+    """按统一的 slots / children 结构递归序列化组。"""
     return {
         "name": g.name,
         "key": g.key,

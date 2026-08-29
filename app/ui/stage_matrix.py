@@ -313,22 +313,25 @@ class StageMatrix(QWidget, RetranslatableMixin):
         parent = self._state.parent_of(g)
         if parent is None:
             return _("根挂载点")
-        parent_group, parent_slot_index = parent
-        if not (0 <= parent_slot_index < len(parent_group.slots)):
+        parent_group, _child_index = parent
+        if not (0 <= slot.parent_slot < len(parent_group.slots)):
             return _("挂载点 {n}").format(n=idx + 1)
-        parent_slot = parent_group.slots[parent_slot_index]
         parent_stage = slot.parent_stage
         stage_label = _("档 {n}").format(n=parent_stage)
         return f"{parent_group.name} › {stage_label}"
 
     def _on_add_mount(self) -> None:
         g = self._state.current_group()
-        if g is None:
+        current_slot = self._state.current_slot()
+        if g is None or current_slot is None:
             return
         parent = self._state.parent_of(g)
         if parent is None:
             return
-        parent_group, parent_slot_index = parent
+        parent_group, _child_index = parent
+        parent_slot_index = current_slot.parent_slot
+        if not (0 <= parent_slot_index < len(parent_group.slots)):
+            return
         parent_slot = parent_group.slots[parent_slot_index]
         # 找出候选池非空的档位列表
         available = [
