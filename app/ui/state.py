@@ -116,17 +116,35 @@ class AppState(QObject):
         self.current_slot_changed.emit(0 if self._groups else -1)
 
     def remove_group(self, idx: int) -> None:
-        if 0 <= idx < len(self._groups):
-            del self._groups[idx]
-            self.groups_changed.emit()
+        if not (0 <= idx < len(self._groups)):
+            return
+
+        old_group = self._current_group
+        old_index = self._current_index
+        old_slot = self._current_slot
+        del self._groups[idx]
+
+        if old_group is not None and self._group_in_tree(old_group):
+            self._current_index = self._top_level_index_of(old_group)
+        elif self._groups:
+            self._current_index = min(idx, len(self._groups) - 1)
+            self._current_group = self._groups[self._current_index]
             self._current_slot = 0
-            if self._current_group is not None and not self._group_in_tree(self._current_group):
-                self._current_group = None
-                self._current_index = -1
-            if self._current_index >= len(self._groups):
-                self.set_current_group(len(self._groups) - 1)
-            else:
-                self.current_slot_changed.emit(self._current_slot)
+        else:
+            self._current_index = -1
+            self._current_group = None
+            self._current_slot = 0
+
+        changed_group = self._current_group is not old_group
+        changed_index = self._current_index != old_index
+        changed_slot = self._current_slot != old_slot
+        self.groups_changed.emit()
+        if changed_group or changed_index:
+            self.current_group_changed.emit(self._current_index)
+        if changed_group or changed_slot:
+            self.current_slot_changed.emit(
+                self._current_slot if self._current_group is not None else -1
+            )
 
     def remove_child_group(self, parent: Group, child: Group) -> None:
         """从父组移除子组；用于子组删除。"""
@@ -533,7 +551,11 @@ class AppState(QObject):
         ):
             return True
         if group is None:
-            return False
+            return any(
+                same_member(existing, member)
+                for _owner, owner_slot in self.iter_all_slots(self._groups)
+                for existing in owner_slot.members
+            )
         current_path = self.find_group_path(self._groups, group)
         if current_path is None:
             return False

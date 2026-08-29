@@ -600,6 +600,42 @@ class NestedStateTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("请先删除子组", msg)
 
+    def test_remove_selected_root_selects_replacement_before_groups_changed(self) -> None:
+        head = Group("头", "VK_RIGHT")
+        head.slots = [StageSlot(var="$head", members=[], stages=[[]])]
+        coat = Group("外套", "VK_LEFT")
+        coat.slots = [StageSlot(var="$coat", members=[], stages=[[]])]
+        self.state.set_groups([self.shoes, head, coat])
+        self.state.set_current_group(1)
+        observed = []
+        self.state.groups_changed.connect(
+            lambda: observed.append(
+                (
+                    self.state.current_group(),
+                    self.state.current_index(),
+                    self.state.current_slot_index(),
+                )
+            )
+        )
+
+        # 删除中间项：同索引的后继组接替。
+        self.state.remove_group(1)
+        self.assertIs(self.state.current_group(), coat)
+        self.assertEqual(self.state.current_index(), 1)
+        # 删除末项：前一个组接替。
+        self.state.remove_group(1)
+        self.assertIs(self.state.current_group(), self.shoes)
+        self.assertEqual(self.state.current_index(), 0)
+        self.assertEqual(observed, [(coat, 1, 0), (self.shoes, 0, 0)])
+
+    def test_no_current_group_keeps_tree_members_managed(self) -> None:
+        free = draw("TextureOverrideBody", "手臂 (30)", "3, 0, 0")
+        self.state.set_current_group(-1)
+
+        self.assertTrue(self.state.is_managed_in_current_mount(self.body))
+        self.assertTrue(self.state.is_managed_in_current_mount(self.hat))
+        self.assertFalse(self.state.is_managed_in_current_mount(free))
+
     def test_delete_fixed_member_cascades_to_child_mounts(self) -> None:
         leg = Group("腿", "VK_DOWN")
         leg.slots = [
@@ -943,6 +979,64 @@ class NestedQtTests(unittest.TestCase):
         # 矩阵仍显示挂载点 1 的内容（成员 hat）
         self.assertEqual(matrix.table.rowCount(), 2)
         self.assertFalse(matrix.table.isHidden())
+
+    def test_removing_selected_root_refreshes_selection_pool_and_matrix(self) -> None:
+        """删除当前根组后，中栏、左栏和矩阵立即切到替代组。"""
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+        from app.ui.group_list import GroupList
+        from app.ui.parts_pool import PartsPool
+        from app.ui.stage_matrix import StageMatrix
+        from app.ui.state import AppState
+
+        _app = QApplication.instance() or QApplication([])
+        body = draw("TextureOverrideBody", "身体 (10)", "1, 0, 0")
+        hat = draw("TextureOverrideHat", "帽子 (20)", "2, 0, 0")
+        shoes = Group("鞋", "VK_UP")
+        shoes.slots = [StageSlot(var="$shoes", members=[hat], stages=[[0]])]
+        head = Group("头", "VK_RIGHT")
+        head.slots = [StageSlot(var="$head", members=[body], stages=[[0]])]
+        sections = {
+            "TextureOverrideBody": [
+                DrawCall("TextureOverrideBody", 0, "身体 (10)", "1, 0, 0", 1, False),
+            ],
+            "TextureOverrideHat": [
+                DrawCall("TextureOverrideHat", 0, "帽子 (20)", "2, 0, 0", 1, False),
+            ],
+        }
+        doc = IniDocument(
+            path=Path("sample.ini"), encoding="utf-8", line_ending="\n",
+            raw_lines=["[TextureOverrideBody]", "hash = abc", ""],
+            sections=sections,
+        )
+        state = AppState()
+        group_list = GroupList(state)
+        pool = PartsPool(state)
+        matrix = StageMatrix(state)
+        group_list.show()
+        pool.show()
+        matrix.show()
+        state.set_document(doc)
+        state.set_groups([shoes, head])
+        _app.processEvents()
+
+        ok, msg = state.remove_group_with_rules(0)
+        _app.processEvents()
+
+        self.assertTrue(ok, msg)
+        self.assertIs(state.current_group(), head)
+        self.assertEqual(state.current_index(), 0)
+        self.assertEqual(group_list.list.currentRow(), 0)
+        self.assertIn("头", group_list.list.currentItem().text())
+        body_item = pool._section_lists["TextureOverrideBody"].item(0)
+        hat_item = pool._section_lists["TextureOverrideHat"].item(0)
+        self.assertFalse(body_item.flags() & Qt.ItemIsDragEnabled)
+        self.assertTrue(body_item.text().startswith("✓ "))
+        self.assertTrue(hat_item.flags() & Qt.ItemIsDragEnabled)
+        self.assertEqual(matrix.table.rowCount(), 2)
+        self.assertEqual(matrix.table.verticalHeaderItem(1).text(), "身体 (10)")
 
     def test_cross_chain_occupancy_shows_as_managed(self) -> None:
         """成员在别的根组链中被占用时，当前根组视角应显示已占用（✓ 禁拖）。"""
