@@ -665,3 +665,6 @@ class PartsPool(QWidget, RetranslatableMixin):
             self._section_lists[section_name] = section_list
             self._section_headers[section_name] = header
         self._refresh_fold_buttons()
+        # 同路径文档刷新（如保存后重新解析）会重建所有行；当前仍选中子组时，
+        # 必须把候选池过滤重放到新控件，不能只保留 _filter_active 标志。
+        self._apply_candidate_filter()

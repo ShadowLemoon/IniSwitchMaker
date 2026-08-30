@@ -293,6 +293,162 @@ class GroupKeyTests(unittest.TestCase):
                 parse_ini(path).source_sha256,
             )
 
+    def test_save_reapplies_child_candidate_filter_after_document_refresh(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "sample.ini"
+            path.write_text(
+                "[TextureOverrideBody]\n"
+                "hash = abc\n"
+                "match_first_index = 0\n"
+                "; Body (10)\n"
+                "drawindexed = 1, 2, 3\n"
+                "; Arm (20)\n"
+                "drawindexed = 4, 5, 6\n",
+                encoding="utf-8",
+            )
+            doc = parse_ini(path)
+            body_call = doc.sections["TextureOverrideBody"][0]
+            body = DrawIndexedMember(
+                body_call.section,
+                body_call.label,
+                body_call.raw_args,
+            )
+            root = Group(
+                "根组",
+                "VK_UP",
+                slots=[StageSlot(var="$root", members=[body], stages=[[0]])],
+            )
+            child = Group(
+                "子组",
+                "VK_DOWN",
+                slots=[StageSlot(
+                    parent_slot=0,
+                    parent_stage=0,
+                    var="$child",
+                    stages=[[]],
+                )],
+            )
+            root.children = [child]
+
+            state = AppState()
+            page = EditorPage(state)
+            page.show()
+            state.set_document(doc)
+            state.set_groups([root])
+            state.set_current_group_ref(child)
+            _APP.processEvents()
+
+            before = page.parts_pool._section_lists["TextureOverrideBody"]
+            self.assertFalse(before.isRowHidden(0))
+            self.assertTrue(before.isRowHidden(1))
+
+            rollback = SimpleNamespace(ini_path=Path("rollback.ini"))
+            with (
+                patch.object(page, "_persist_project"),
+                patch("app.ui.editor_page.create_rollback_point", return_value=rollback),
+                patch("app.ui.editor_page.InfoBar.success"),
+                patch("app.ui.editor_page.InfoBar.warning"),
+                patch("app.ui.editor_page.InfoBar.error"),
+            ):
+                page._on_save()
+            _APP.processEvents()
+
+            after = page.parts_pool._section_lists["TextureOverrideBody"]
+            visible_labels = [
+                after.item(row).data(Qt.UserRole).label
+                for row in range(after.count())
+                if not after.isRowHidden(row)
+            ]
+            self.assertIs(state.current_group(), child)
+            self.assertEqual(visible_labels, ["Body (10)"])
+            page.close()
+            page.deleteLater()
+            _APP.processEvents()
+
+    def test_save_migration_restores_child_group_and_mount_focus(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "sample.ini"
+            path.write_text(
+                "[TextureOverrideBody]\n"
+                "hash = abc\n"
+                "match_first_index = 0\n"
+                "; Body (10)\n"
+                "drawindexed = 1, 2, 3\n",
+                encoding="utf-8",
+            )
+            memory_doc = parse_ini(path)
+            old_member = DrawIndexedMember(
+                "TextureOverrideBody", "Body (10)", "1, 2, 3"
+            )
+            root = Group(
+                "根组",
+                "VK_UP",
+                slots=[StageSlot(
+                    var="$root",
+                    members=[old_member],
+                    stages=[[0], [0]],
+                )],
+            )
+            child = Group(
+                "子组",
+                "VK_DOWN",
+                slots=[
+                    StageSlot(
+                        parent_slot=0,
+                        parent_stage=0,
+                        var="$child1",
+                        members=[old_member],
+                        stages=[[0]],
+                    ),
+                    StageSlot(
+                        parent_slot=0,
+                        parent_stage=1,
+                        var="$child2",
+                        members=[old_member],
+                        stages=[[0]],
+                    ),
+                ],
+            )
+            root.children = [child]
+
+            state = AppState()
+            page = EditorPage(state)
+            state.set_document(memory_doc)
+            state.set_groups([root])
+            state.set_current_group_ref(child)
+            state.set_current_slot(1)
+
+            path.write_text(
+                "[TextureOverrideBody]\n"
+                "hash = abc\n"
+                "match_first_index = 0\n"
+                "; Body (10)\n"
+                "drawindexed = 4, 5, 6\n",
+                encoding="utf-8",
+            )
+
+            rollback = SimpleNamespace(ini_path=Path("rollback.ini"))
+            with (
+                patch.object(page, "_persist_project"),
+                patch("app.ui.editor_page.create_rollback_point", return_value=rollback),
+                patch("app.ui.editor_page.InfoBar.success"),
+                patch("app.ui.editor_page.InfoBar.warning"),
+                patch("app.ui.editor_page.InfoBar.error"),
+            ):
+                page._on_save()
+
+            migrated_root = state.groups()[0]
+            migrated_child = migrated_root.children[0]
+            self.assertIs(state.current_group(), migrated_child)
+            self.assertEqual(state.current_slot_index(), 1)
+            self.assertEqual(
+                migrated_child.slots[1].members[0].raw_args,
+                "4, 5, 6",
+            )
+            page.close()
+            page.deleteLater()
+            _APP.processEvents()
+
     def test_parts_sections_are_collapsible_with_larger_scroll_height(self) -> None:
         calls = [
             DrawCall(

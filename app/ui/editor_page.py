@@ -41,6 +41,7 @@ from app.core.rollback import (
 )
 from app.i18n.core import _
 from app.i18n.retranslatable import RetranslatableMixin
+from app.models import Group
 from app.ui.group_list import GroupList
 from app.ui.group_meta_bar import GroupMetaBar
 from app.ui.info_bar import InfoBar
@@ -282,6 +283,44 @@ class EditorPage(QWidget, RetranslatableMixin):
             self.cb_game.setCurrentIndex(0)
         self._suppress_game_signal = False
 
+    @staticmethod
+    def _group_index_path(
+        groups: list[Group],
+        target: Group | None,
+    ) -> tuple[int, ...] | None:
+        """返回目标组在树中的索引路径，用于对象树替换后恢复选中。"""
+        if target is None:
+            return None
+
+        def find(nodes: list[Group], prefix: tuple[int, ...]) -> tuple[int, ...] | None:
+            for index, node in enumerate(nodes):
+                path = (*prefix, index)
+                if node is target:
+                    return path
+                found = find(node.children, path)
+                if found is not None:
+                    return found
+            return None
+
+        return find(groups, ())
+
+    @staticmethod
+    def _group_at_index_path(
+        groups: list[Group],
+        path: tuple[int, ...] | None,
+    ) -> Group | None:
+        """在结构相同的新组树中按索引路径定位节点。"""
+        if path is None:
+            return None
+        nodes = groups
+        current = None
+        for index in path:
+            if not (0 <= index < len(nodes)):
+                return None
+            current = nodes[index]
+            nodes = current.children
+        return current
+
     def _run_migration(
         self,
         doc,
@@ -327,7 +366,11 @@ class EditorPage(QWidget, RetranslatableMixin):
 
         migration = None
         migration_summary = None
-        current_index = self._state.current_index()
+        current_group_path = self._group_index_path(
+            self._state.groups(),
+            self._state.current_group(),
+        )
+        current_slot_index = self._state.current_slot_index()
         groups_for_save = self._state.groups()
         fixed_group_for_save = self._state.fixed_group()
         simple_skips_for_save = list(self._state.simple_skips())
@@ -428,7 +471,15 @@ class EditorPage(QWidget, RetranslatableMixin):
                     migration.fixed_group,
                     simple_skips_for_save,
                 )
-                self._state.set_current_group(current_index)
+                restored_group = self._group_at_index_path(
+                    migration.groups,
+                    current_group_path,
+                )
+                if restored_group is None:
+                    self._state.set_current_group(-1)
+                else:
+                    self._state.set_current_group_ref(restored_group)
+                    self._state.set_current_slot(current_slot_index)
             finally:
                 self._loading = False
         self._persist_project()
