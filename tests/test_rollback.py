@@ -27,6 +27,7 @@ class RollbackTests(unittest.TestCase):
         entry = rollback.create_rollback_point(src, "before_save")
 
         self.assertTrue(entry.ini_path.is_file())
+        self.assertEqual(entry.ini_path.suffixes, [".ini", ".bak"])
         self.assertTrue(entry.meta_path.is_file())
         self.assertEqual(entry.ini_path.read_text(encoding="utf-8"), "original")
         meta = json.loads(entry.meta_path.read_text(encoding="utf-8"))
@@ -75,6 +76,21 @@ class RollbackTests(unittest.TestCase):
     def test_create_rollback_point_fails_when_source_missing(self) -> None:
         with self.assertRaises(rollback.RollbackError):
             rollback.create_rollback_point(self.root / "missing.ini", "before_save")
+
+    def test_list_and_restore_legacy_ini_rollback_copies(self) -> None:
+        src = self.root / "mod" / "Hyacine.ini"
+        src.parent.mkdir(parents=True)
+        src.write_text("old", encoding="utf-8")
+        entry = rollback.create_rollback_point(src, "before_save")
+        legacy = entry.ini_path.with_name(entry.ini_path.name.replace(".ini.bak", ".ini"))
+        entry.ini_path.rename(legacy)
+        src.write_text("new", encoding="utf-8")
+
+        entries = rollback.list_rollback_points(src)
+
+        self.assertEqual([e.ini_path for e in entries], [legacy])
+        rollback.restore_rollback_point(entries[0])
+        self.assertEqual(src.read_text(encoding="utf-8"), "old")
 
 
 if __name__ == "__main__":

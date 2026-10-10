@@ -59,9 +59,19 @@ def _same_path(a: Path, b: Path) -> bool:
     return str(a.resolve()).lower() == str(b.resolve()).lower()
 
 
+def _snapshot_from_meta(meta_path: Path) -> Path | None:
+    current = meta_path.with_suffix(".ini.bak")
+    if current.is_file():
+        return current
+    legacy = meta_path.with_suffix(".ini")
+    if legacy.is_file():
+        return legacy
+    return None
+
+
 def _entry_from_meta(meta_path: Path, source_ini_path: Path) -> RollbackEntry | None:
-    ini_path = meta_path.with_suffix(".ini")
-    if not ini_path.is_file():
+    ini_path = _snapshot_from_meta(meta_path)
+    if ini_path is None:
         return None
     try:
         data = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -140,7 +150,7 @@ def create_rollback_point(ini_path: str | Path, reason: str) -> RollbackEntry:
 
     now = datetime.now().astimezone()
     name = now.strftime("%Y%m%d-%H%M%S-%f")
-    dst = rdir / f"{name}.ini"
+    dst = rdir / f"{name}.ini.bak"
     meta = rdir / f"{name}.json"
     tmp_meta = meta.with_suffix(meta.suffix + ".tmp")
     payload = {
