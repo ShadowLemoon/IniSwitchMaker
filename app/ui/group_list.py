@@ -30,28 +30,10 @@ from app.core.ini_writer import group_key_section_conflicts
 from app.i18n.core import _
 from app.i18n.retranslatable import RetranslatableMixin
 from app.models import Group, StageSlot
+from app.models.texture import ColorGroup
 from app.ui.group_edit_dialog import GroupEditDialog
 from app.ui.info_bar import InfoBar
 from app.ui.state import AppState
-
-# 候选按键池（用户感觉自然的常见键），按优先级排序
-_KEY_POOL: list[str] = [
-    "VK_RIGHT", "VK_LEFT", "VK_UP", "VK_DOWN",
-    "VK_F1", "VK_F2", "VK_F3", "VK_F4",
-    "VK_F5", "VK_F6", "VK_F7", "VK_F8",
-    "VK_F9", "VK_F10", "VK_F11", "VK_F12",
-    "VK_HOME", "VK_END", "VK_PRIOR", "VK_NEXT",
-    "VK_RBUTTON", "VK_MBUTTON",
-]
-
-
-def _pick_unused_key(used: set[str]) -> str:
-    """从候选池里挑一个未占用的按键；都占用了就 fallback VK_RIGHT。"""
-    for k in _KEY_POOL:
-        if k not in used:
-            return k
-    return "VK_RIGHT"
-
 
 class GroupList(QWidget, RetranslatableMixin):
     def __init__(self, state: AppState, parent: QWidget | None = None) -> None:
@@ -72,7 +54,7 @@ class GroupList(QWidget, RetranslatableMixin):
         root.addWidget(self.title)
 
         self.btn_new = PrimaryPushButton(FluentIcon.ADD, "")
-        self.btn_new.clicked.connect(self._on_new)
+        self.btn_new.clicked.connect(self._show_new_menu)
         root.addWidget(self.btn_new)
 
         self.btn_new_child = PushButton(FluentIcon.ADD_TO, "")
@@ -115,10 +97,10 @@ class GroupList(QWidget, RetranslatableMixin):
 
         def visit(group: Group, depth: int) -> None:
             result.append((group, depth))
-            for child in group.children:
+            for child in (group.children if isinstance(group, Group) else []):
                 visit(child, depth + 1)
 
-        for group in self._state.groups():
+        for group in self._state.root_groups():
             visit(group, 0)
         return result
 
@@ -129,36 +111,32 @@ class GroupList(QWidget, RetranslatableMixin):
         return None
 
     # ------ 行为 ------
-    def _used_keys(self) -> set[str]:
-        used: set[str] = set()
-        for group in self._state.groups():
-            stack = [group]
-            while stack:
-                node = stack.pop()
-                used.update(key for key in (node.key, node.back) if key)
-                stack.extend(node.children)
-        doc = self._state.document()
-        if doc is not None:
-            for kb in doc.key_bindings:
-                if kb.key:
-                    used.add(kb.key)
-                if kb.back:
-                    used.add(kb.back)
-        return used
+    def _show_new_menu(self) -> None:
+        menu = RoundMenu(parent=self)
+        ordinary = Action(FluentIcon.ADD, _("普通切换组"))
+        ordinary.triggered.connect(self._on_new)
+        color = Action(FluentIcon.PALETTE, _("换色组"))
+        color.triggered.connect(self._on_new_color)
+        menu.addAction(ordinary)
+        menu.addAction(color)
+        menu.exec(self.btn_new.mapToGlobal(QPoint(0, self.btn_new.height())))
+
+    def _on_new_color(self) -> None:
+        idx = 1
+        used = self._state.used_variables()
+        while f"$switch{idx}" in used:
+            idx += 1
+        self._state.add_color_group(ColorGroup(_("换色 {n}").format(n=len(self._state.color_groups()) + 1), self._state.next_key(), f"$switch{idx}"))
 
     def _on_new(self) -> None:
-        key = _pick_unused_key(self._used_keys())
+        key = self._state.next_key()
         idx = 1
         used_names = {g.name for g in self._state.groups()}
         while _("分组 {n}").format(n=idx) in used_names:
             idx += 1
         name = _("分组 {n}").format(n=idx)
         # 变量名：$switchN 递增（覆盖全部挂载点占用）
-        used_vars = {
-            slot.var
-            for _node, slot in self._state.iter_all_slots(self._state.groups())
-            if slot.var
-        }
+        used_vars = self._state.used_variables()
         v_idx = 1
         while f"$switch{v_idx}" in used_vars:
             v_idx += 1
@@ -205,6 +183,17 @@ class GroupList(QWidget, RetranslatableMixin):
         row = self.list.row(item)
         group = self._group_at_row(row)
         if group is None:
+            return
+        if isinstance(group, ColorGroup):
+            self._state.select_color_group(group)
+            menu = RoundMenu(parent=self.list)
+            edit = Action(FluentIcon.EDIT, _("编辑换色组"))
+            edit.triggered.connect(self._edit_current_group)
+            delete = Action(FluentIcon.DELETE, _("删除换色组"))
+            delete.triggered.connect(self._on_delete)
+            menu.addAction(edit)
+            menu.addAction(delete)
+            menu.exec(self.list.viewport().mapToGlobal(pos))
             return
         self._state.set_current_group_ref(group)
 
@@ -264,10 +253,10 @@ class GroupList(QWidget, RetranslatableMixin):
         self._state.add_slot_to_current_group(dlg.selected_stage())
 
     def _edit_current_group(self) -> None:
-        g = self._state.current_group()
+        g = self._state.selected_group()
         if g is None:
             return
-        slot = self._state.current_slot() or (g.slots[0] if g.slots else None)
+        slot = g if isinstance(g, ColorGroup) else (self._state.current_slot() or (g.slots[0] if g.slots else None))
         if slot is None:
             return
         dlg = GroupEditDialog(self.window(), g.name, slot.var, g.key, g.back)
@@ -295,6 +284,12 @@ class GroupList(QWidget, RetranslatableMixin):
         return handler
 
     def _on_delete(self) -> None:
+        color = self._state.current_color_group()
+        if color is not None:
+            box = MessageBox(_("删除换色组"), _("将移除 {slots} 个槽、{stages} 个档位的配置。保存后恢复接管前来源；不删除图片。").format(slots=len(color.slots), stages=len(color.stages)), self.window())
+            if box.exec():
+                self._state.remove_color_group(color)
+            return
         g = self._state.current_group()
         if g is None:
             return
@@ -350,7 +345,7 @@ class GroupList(QWidget, RetranslatableMixin):
         source_group = flat[source_start][0]
         parent = self._state.parent_of(source_group)
         siblings = (
-            self._state.groups()
+            self._state.root_groups()
             if parent is None
             else parent[0].children
         )
@@ -380,7 +375,7 @@ class GroupList(QWidget, RetranslatableMixin):
         self._syncing_drag_order = True
         try:
             if parent is None:
-                self._state.move_group(old, new)
+                self._state.move_root_group(source_group, dest_group)
             else:
                 siblings_list = parent[0].children
                 src_idx = self._index_of(siblings_list, source_group)
@@ -402,10 +397,14 @@ class GroupList(QWidget, RetranslatableMixin):
 
     def _on_row_changed(self, row: int) -> None:
         group = self._group_at_row(row)
-        if group is not None:
+        if isinstance(group, ColorGroup):
+            self._state.select_color_group(group)
+        elif group is not None:
             self._state.set_current_group_ref(group)
 
     def _node_text(self, group: Group, depth: int) -> str:
+        if isinstance(group, ColorGroup):
+            return _("换色 · {name} · {key} · {var} · {stages} 档 · {slots} 槽").format(name=group.name, key=group.key, var=group.var, stages=len(group.stages), slots=len(group.slots))
         slots = group.slots
         slot = self._state.current_slot() if self._state.current_group() is group else None
         var_text = ""
@@ -445,6 +444,7 @@ class GroupList(QWidget, RetranslatableMixin):
         conflicts = group_key_section_conflicts(
             groups,
             tuple(doc.source_section_names) if doc is not None else (),
+            self._state.color_groups(),
         )
         flat = self._flatten()
         for index, (group, depth) in enumerate(flat):
@@ -466,7 +466,8 @@ class GroupList(QWidget, RetranslatableMixin):
 
     def _refresh_selection(self, idx: int) -> None:
         """按当前组对象在扁平列表里定位并高亮。"""
-        current = self._state.current_group()
+        self.btn_new_child.setVisible(self._state.current_color_group() is None)
+        current = self._state.selected_group()
         if current is None:
             self.list.setCurrentRow(-1)
             return

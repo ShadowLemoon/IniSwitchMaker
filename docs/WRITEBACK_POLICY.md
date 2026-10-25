@@ -7,7 +7,7 @@
 - 部位身份使用三元组：`(section, label, raw_args)`。
 - `drawindexed = a, b, c` 的参数语义是 `IndexCount, StartIndexLocation, BaseVertexLocation`；第一项是索引数量，不能直接推出唯一顶点数量。
 - 增量迁移使用紧邻注释 `; 名字 (数字)` 的括号数字作为顶点数签名。
-- 工程是否匹配源 ini，只看 `parts_fingerprint`。
+- 普通部位工程是否匹配源 ini，只看 `parts_fingerprint`；贴图另按槽身份、来源记录和受管正文校验，不改变该指纹。
 - `parts_fingerprint` 基于每个 section 内的部位内容集合 `(label, raw_args)` 计算，和部位顺序、文件字节 sha256 无关。
 - 文件字节 `sha256` 不参与工程匹配；解析时记录的源快照 sha256 用于保存前检测外部修改，回滚点元信息也记录 sha256 以识别历史文件内容。
 
@@ -44,7 +44,7 @@
 
 ## 3. ISWM 托管区边界
 
-只使用两类托管区：
+使用普通组头部、部位与简单跳过、贴图三类托管区；贴图恢复与校验先于旧托管区清理执行：
 
 ```ini
 ; ISWM BEGIN HEADER
@@ -58,17 +58,25 @@
 ; ISWM END SECTION TextureOverrideXXX
 ```
 
+```ini
+; ISWM TEXTURE SOURCE <接管前原文的 Base64 JSON>
+; ISWM BEGIN TEXTURE <槽身份或 RESOURCES> <正文 SHA-256>
+...
+; ISWM END TEXTURE <槽身份或 RESOURCES>
+```
+
 规则：
 
-- 保存前先删除旧的 `ISWM BEGIN/END` 成对区间，再重新生成。
+- 贴图先校验受管正文，再恢复来源；校验不符、缺结束标记或恢复记录损坏时阻止操作，不吞掉外部更改。之后才清理旧普通托管区并重新生成。
 - `HEADER` 包含 IniSwitchMaker 自己生成的 `[Constants]`、`[Key*]`、`[Present]` 和模板分隔注释。
-- `SECTION` 包含 IniSwitchMaker 管理的 drawindexed 平铺区和切换组 `if/elif/endif`。
+- `SECTION` 包含 IniSwitchMaker 管理的 drawindexed 平铺区和切换组 `if/elif/endif`；`SIMPLE SKIP` 承载简单跳过的条件输出。
+- `TEXTURE` 承载换色赋值和工具 Resource 声明；来源恢复标记在对应正文之外保留。不能扩大旧清理函数的范围来代替贴图恢复。
 - 工具提示只在 `HEADER` 内写一次，不在每个 section 重复写。
 
 ## 4. HEADER 插入策略
 
 - 不接管、不搬运、不删除原文件已有的 `[Constants]` / `[Present]` / `[Key*]`。
-- 新的 `ISWM HEADER` 插入到第一个 `; Constants -----` 模板注释行上方。
+- 新的 `ISWM HEADER` 插入到第一个 `; Constants -----` 所在的完整连续注释块上方；多行边框、标题和说明不拆开。
 - 如果找不到 `; Constants -----`，就插入到文件头。
 - 保存时只扫描原文件所有 `[Constants]`，用于避免重复声明变量。
 - 如果原 `[Constants]` 里已定义和切换组相同的变量，例如 `$switch1`，保存会失败并提示用户改变量名，避免覆盖原 ini 逻辑。
@@ -82,11 +90,15 @@
 
 - `$active = 1` 不放入 ISWM 托管区。
 - 目标节里已有 `$active = 1` 时不重复写。
-- 目标节里没有时，在目标节末尾补一行。
+- 目标节里没有时，在目标节内容末尾补一行；若后面跟着分段标题，写在完整标题之前。旧版本误放到节尾分段标题后的独立 `$active = 1` 同样移回标题前，不重复生成。
 - 游戏模板规则：
   - HSR / ZZZ：优先 `Blend` 节。
   - GI / HI3 / HI3P2：优先 `Position` 节。
   - 兜底：使用模板匹配到的入口节。
+- 有贴图槽时优先保持已有默认 active 检测入口，不能另向其他未纳管节注入；模板回退仅使用实际可注入且有 hash 的 TextureOverride 网格节。
+- 赋值识别统一忽略空白、大小写和尾注释；保留原有条件内赋值，不能因 `$active=1` 的写法不同而补成条件外激活。
+- 纯换色多档使用唯一已声明、在 hash 匹配节赋为 1 的 `$active` / `$activeN`。来源不唯一且没有合法模板回退时阻止生成。只有 ShaderOverride 中的 vb/ib 不构成默认模板注入入口。
+- 纯换色单档不额外注入默认 active。普通组与自定义换色激活共存时各用原激活；删除普通组后仍存于非托管原文的 active 赋值不可擅删，头部必须保留其声明与重置，不能留下未声明变量。
 
 ## 6. 嵌套切换组
 
@@ -108,7 +120,8 @@
 
 - 只重建被切换组或常显成员涉及的 `TextureOverride` 节。
 - 节内原有非 `drawindexed` 逻辑必须保留，包括 `hash`、`match_first_index`、`ib`、`if DRAW_TYPE`、Resource 绑定等。
-- 原始 `drawindexed` 行和紧贴它上一行的部位注释会从原位置移除。
+- 原始 `drawindexed` 行和紧贴它上一行、符合解析器 `; 名字 (数字)` 格式的部位注释会从原位置移除；仅以右括号结尾的其他说明注释不删除。
+- 节尾只有注释与空行的区域中，带连续 `---` / `===` / `___` / `***` 的分段标题不归前一个节接管。托管区插在完整标题块之前，多行注释、连续空分段与原有空行保持在一起；普通 collection 标题不据此搬动。标题之后仍有实际命令时保留在节内，不提前截断。
 - 所有 drawindexed 从解析后的 `DrawCall.raw_args` 重新输出。
 - 输出缩进统一为 4 个空格，不使用 tab。
 - 未接管和常显的普通 `drawindexed` 成员直接平铺输出。
@@ -144,7 +157,40 @@
 - 新建回滚点使用 `.ini.bak` 和同名 `.json` 元信息，元信息记录源路径、创建时间、原因、sha256 和大小。已有的 `.ini` 回滚副本仍可列出和恢复。
 - 初版保留最近 30 个回滚点；旧备份目录不迁移、不兼容。
 
-## 11. 相关文件
+## 11. 贴图槽、换色组与资源
+
+### 独立模型与工程兼容
+
+- `TextureSlot` 是贴图替换入口；`TextureResource` 是图片声明；`ColorGroup` 单独保存组名、key/back、变量、槽身份和资源档位。它们不进入普通 `SwitchMember`、`StageSlot` 或常显模型，也不读取普通部件档变量。
+- 槽身份：hash 槽为 `hash:<小写 hash>`；具名槽和 ps-t 槽为 `<小写来源节>:<小写赋值目标>`。命名空间、ps-t 序号均参与身份，不使用 UI 行号。
+- 工程仍为 FORMAT_VERSION 2，原加载接口仍返回五项。可选 `color_groups`、`texture_resources`、`group_order`、`texture_sources` 独立加载；格式错误明确报错，不静默清空。
+- 默认档为第 0 档，明确记录每个已入组槽的 Resource；后续档缺键表示动态沿用当前默认，不表示恢复游戏原图。一个槽最多属于一个换色组。
+- 两种组共享 `$switchN`、key/back 和 Key 节占用空间；普通子组合法同键及多挂载点不变。混合根顺序以类型和索引保存，迁移替换普通组对象后仍保持顺序与当前选择。
+
+### 识别、只读与去重
+
+- 支持 `hash + this`、`Resource\ZZMI\<槽>`、`Resource\GIMI\<槽>`、`ps-tN`；可识别注释候选，接管并保存才启用，解除接管恢复原注释。
+- 只将已识别图片 Resource 引用纳入贴图；Buffer、StructuredBuffer、stride 资源及 ib/vb 不当作贴图槽。资源名引用忽略大小写并规范到实际声明名。
+- 相同 hash 合为一个逻辑槽，保留全部来源与默认候选。默认冲突由用户选择，绝不静默取第一项。不同 hash 共用资源仍是不同槽，不合并部件、IB、Blend、Position。
+- 只有纯 hash/this、无匹配限定和其他命令的来源允许物理合并为一套覆盖；含额外命令的 hash 来源只读。
+- 同槽多次赋值（包括 null、copy 等非 Resource 右值）或条件赋值均按外部逻辑只读。Phoenix/face 的手写换色可查看，不能宣称自动导入已有档位。
+
+### 可逆输出与来源改变
+
+- 每次生成前验证旧贴图正文 SHA-256 并恢复接管前原文，再生成本次输出。解除接管后恢复原多个来源、赋值与注释，不依赖仅内存缓存。
+- 具名槽保持命名空间与 ref，ps-t 保持序号；赋值在原执行位置重建，不越过 SetTextures，不为独立换色而搬出原节或外层环境。
+- 工程记录接管时来源。保存前来源不一致时阻止写入，不应用临时部件迁移；贴图池「重新读取来源」经确认读取磁盘并迁移普通部件，保留换色配置。变化槽显示待处理，移出重加才确认新来源；失效槽可修复或移出。
+- 资源缺声明、默认缺项、重复归属、Key/变量冲突均阻止保存；文件暂缺或不能预览只影响状态，不擅自清除引用。
+
+### Resource 登记与恢复
+
+- 源图片声明只读，始终保留原文。新登记填写名称和相对 INI 路径，不复制、转换、移动或删除图片。
+- 新资源名与源所有节及登记项忽略大小写查重；路径拒绝盘符、UNC、绝对路径、上级目录和 INI 控制字符。文件可暂缺。
+- 新登记项保留在工程，只有有效引用时才输出 Resource 声明；编辑同步更新工程所有显式引用。未引用项经确认可移除登记，不删图片。
+- 已输出工具资源后来出现非托管引用时，保护其声明并阻止改名、改路径或撤销；引用按完整 Resource 标识匹配，不把 ResourceNewer、ResourceNew.extra 当作 ResourceNew。
+- 工程缺失时，INI 中已输出的工具资源作为只读资源恢复、去重展示。即使暂未引用也保留声明，不能在下一次保存时悄悄消失。
+
+## 12. 相关文件
 
 - `app/core/ini_parser.py`：解析 section、drawindexed、变量、KeyBinding、切换逻辑警告、parts_fingerprint。
 - `app/core/ini_writer.py`：ISWM HEADER/SECTION 删除与重建、挂载点路径条件、直出成员、变量冲突检查、空 if 清理、完整文件回写。

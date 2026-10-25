@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QObject, Signal
 
+from app.models.texture import ColorGroup, TextureProject, TextureResource
 from app.core.game_template import GameKind
 from app.i18n.core import _
 from app.models import (
@@ -41,6 +42,7 @@ class AppState(QObject):
     current_slot_changed = Signal(int)
     # 当前游戏类型改变（用户在下拉里切换、或加载 ini 时自动识别）
     game_changed = Signal(object)  # payload: GameKind
+    resource_previews_changed = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -52,6 +54,10 @@ class AppState(QObject):
         self._current_group: Group | None = None
         self._current_slot: int = 0
         self._game: GameKind = GameKind.AUTO
+        self._textures = TextureProject()
+        self._current_color: ColorGroup | None = None
+        self._root_order: list = []
+        self._resource_preview_errors: dict = {}
 
     # ---- 文档 ----
     def document(self) -> IniDocument | None:
@@ -59,6 +65,11 @@ class AppState(QObject):
 
     def set_document(self, doc: IniDocument | None) -> None:
         self._doc = doc
+        self._resource_preview_errors.clear()
+        from app.core.textures import generated_texture_resources
+        self._textures = TextureProject(resources=generated_texture_resources(doc.raw_lines) if doc else [])
+        self._current_color = None
+        self._root_order = []
         # 切换 ini 时清空组、常显成员和简单跳过项
         self._groups = []
         self._fixed_group = FixedGroup()
@@ -75,6 +86,188 @@ class AppState(QObject):
         """刷新当前源 INI 快照，但保留组、常显、简单跳过项和当前选中组。"""
         self._doc = doc
         self.document_changed.emit(doc)
+
+    # ---- 独立贴图配置与共享根列表 ----
+    def color_groups(self) -> list[ColorGroup]:
+        return self._textures.color_groups
+
+    def current_color_group(self) -> ColorGroup | None:
+        return self._current_color
+
+    def texture_sources(self) -> dict[str, list[str]]:
+        return self._textures.source_records
+
+    def resource_preview_errors(self) -> dict:
+        return self._resource_preview_errors
+
+    def selected_group(self):
+        return self._current_color or self._current_group
+
+    def select_color_group(self, group: ColorGroup) -> None:
+        if not any(g is group for g in self.color_groups()):
+            return
+        self._current_color = group
+        self.current_group_changed.emit(-1)
+        self.current_slot_changed.emit(-1)
+
+    def root_groups(self) -> list:
+        roots = [*self._groups, *self.color_groups()]
+        ordered = [g for g in self._root_order if any(g is candidate for candidate in roots)]
+        ordered.extend(g for g in roots if not any(g is candidate for candidate in ordered))
+        self._root_order = ordered
+        return ordered
+
+    def texture_project(self) -> TextureProject:
+        roots = self.root_groups()
+        self._textures.group_order = [
+            ("color:" + str(next(i for i, c in enumerate(self.color_groups()) if c is g)))
+            if isinstance(g, ColorGroup) else ("ordinary:" + str(next(i for i, c in enumerate(self._groups) if c is g)))
+            for g in roots
+        ]
+        return self._textures
+
+    def restore_textures(self, project: TextureProject) -> None:
+        from app.core.textures import generated_texture_resources
+        known = {r.name.casefold() for r in project.resources}
+        if self._doc:
+            project.resources.extend(r for r in generated_texture_resources(self._doc.raw_lines) if r.name.casefold() not in known)
+        self._textures = project
+        self._current_color = None
+        self._root_order = []
+        for key in project.group_order:
+            kind, _, index = key.partition(":")
+            if index.isdigit():
+                candidates = project.color_groups if kind == "color" else self._groups
+                if int(index) < len(candidates):
+                    candidate = candidates[int(index)]
+                    if not any(g is candidate for g in self._root_order):
+                        self._root_order.append(candidate)
+        self.groups_changed.emit()
+
+    def move_root_group(self, source, target) -> None:
+        roots = self.root_groups()
+        src = next(i for i, g in enumerate(roots) if g is source)
+        dst = next(i for i, g in enumerate(roots) if g is target)
+        roots.insert(dst, roots.pop(src))
+        self._root_order = roots
+        self._groups = [g for g in roots if isinstance(g, Group)]
+        if self._current_group is not None:
+            self._current_index = self._top_level_index_of(self._current_group)
+        self.groups_changed.emit()
+        self.current_group_changed.emit(-1 if self._current_color else self._current_index)
+
+    def add_color_group(self, group: ColorGroup) -> None:
+        self._textures.color_groups.append(group)
+        self.root_groups()
+        self._current_color = group
+        self.groups_changed.emit()
+        self.current_group_changed.emit(-1)
+        self.current_slot_changed.emit(-1)
+
+    def remove_color_group(self, group: ColorGroup) -> None:
+        self._textures.color_groups.remove(group)
+        self._current_color = None
+        self.groups_changed.emit()
+        self.current_group_changed.emit(self._current_index)
+        self.current_slot_changed.emit(self._current_slot)
+
+    def texture_owner(self, identity: str) -> ColorGroup | None:
+        return next((g for g in self.color_groups() if identity in g.slots), None)
+
+    def add_texture_slot(self, identity: str, default: str | None = None) -> None:
+        group = self._current_color
+        slot = next((s for s in self._doc.texture_slots if s.id == identity), None) if self._doc else None
+        if group is None or slot is None or slot.reason or self.texture_owner(identity) is not None:
+            raise ValueError(_("此贴图槽不能加入当前换色组"))
+        if default is None:
+            if len(slot.defaults) != 1:
+                raise ValueError(_("请先选择默认冲突的资源"))
+            default = slot.defaults[0]
+        from app.core.textures import texture_source_records
+        self._textures.source_records[identity] = texture_source_records(self._doc.raw_lines)[identity]
+        group.slots.append(identity)
+        group.stages[0][identity] = default
+        self.groups_changed.emit()
+
+    def remove_texture_slot(self, identity: str) -> None:
+        group = self._current_color
+        if group is None:
+            return
+        group.slots.remove(identity)
+        for stage in group.stages:
+            stage.pop(identity, None)
+        self.groups_changed.emit()
+
+    def set_texture_resource(self, identity: str, stage: int, resource: str | None) -> None:
+        group = self._current_color
+        if group is None or identity not in group.slots:
+            return
+        if resource is None:
+            if stage == 0:
+                raise ValueError(_("默认档不能沿用自身"))
+            group.stages[stage].pop(identity, None)
+        else:
+            group.stages[stage][identity] = resource
+        self.groups_changed.emit()
+
+    def resources(self) -> list[TextureResource]:
+        from app.core.textures import generated_texture_resources
+        generated = {r.name.casefold() for r in generated_texture_resources(self._doc.raw_lines)} if self._doc else set()
+        return [*(r for r in self._doc.texture_resources if r.name.casefold() not in generated), *self._textures.resources] if self._doc else list(self._textures.resources)
+
+    def resource_references(self, name: str) -> list[str]:
+        references = []
+        for group in self.color_groups():
+            for n, stage in enumerate(group.stages):
+                references.extend(_("{group} / {slot} / 档 {stage}").format(group=group.name, slot=identity, stage=n) for identity, resource in stage.items() if resource.casefold() == name.casefold())
+        if self._doc:
+            from app.core.textures import restore_texture_sources, without_managed
+            import re
+            for line in without_managed(restore_texture_sources(self._doc.raw_lines)):
+                if not line.lstrip().startswith((";", "[")) and re.search(r"(?<![\w.\\-])" + re.escape(name) + r"(?![\w.\\-])", line, re.I):
+                    references.append(_("源 INI：") + line.strip())
+        return references
+
+    def register_resource(self, name: str, path: str, original: TextureResource | None = None) -> TextureResource:
+        from app.core.textures import section_ranges, restore_texture_sources, without_managed, validate_registration
+        if self._doc is None:
+            raise ValueError(_("请先打开 INI"))
+        if original and (not original.registered or any(ref.startswith(_("源 INI：")) for ref in self.resource_references(original.name))):
+            raise ValueError(_("源资源或已有外部引用的资源不能修改"))
+        occupied = {n for n, _, _ in section_ranges(without_managed(restore_texture_sources(self._doc.raw_lines)))}
+        occupied.update(r.name for r in self._textures.resources if r is not original)
+        name, path = validate_registration(name, path, occupied)
+        if original:
+            old_name = original.name
+            for group in self.color_groups():
+                for stage in group.stages:
+                    for identity, resource in list(stage.items()):
+                        if resource.casefold() == old_name.casefold():
+                            stage[identity] = name
+            original.name, original.path = name, path
+            resource = original
+        else:
+            resource = TextureResource(name, path, True)
+            self._textures.resources.append(resource)
+        self.groups_changed.emit()
+        return resource
+
+    def remove_registered_resource(self, resource: TextureResource) -> None:
+        if not resource.registered or self.resource_references(resource.name):
+            raise ValueError(_("资源已引用或属于源 INI，不能移除登记"))
+        self._textures.resources.remove(resource)
+        self.groups_changed.emit()
+
+    def used_variables(self) -> set[str]:
+        from app.core.textures import restore_texture_sources, without_managed
+        import re
+        used = {slot.var.casefold() for _, slot in self.iter_all_slots(self._groups)}
+        used.update(g.var.casefold() for g in self.color_groups())
+        if self._doc:
+            for line in without_managed(restore_texture_sources(self._doc.raw_lines)):
+                if not line.lstrip().startswith(";"):
+                    used.update(v.casefold() for v in re.findall(r"\$\w+", line))
+        return used
 
     # ---- 切换组树 ----
     def groups(self) -> list[Group]:
@@ -191,7 +384,7 @@ class AppState(QObject):
         return self._current_index
 
     def current_group(self) -> Group | None:
-        return self._current_group
+        return None if self._current_color is not None else self._current_group
 
     def _group_in_tree(self, group: Group) -> bool:
         stack = list(self._groups)
@@ -209,10 +402,12 @@ class AppState(QObject):
         return -1
 
     def set_current_group(self, idx: int) -> None:
+        was_color = self._current_color is not None
+        self._current_color = None
         if idx < 0 or idx >= len(self._groups):
             idx = -1
         new_group = self._groups[idx] if idx >= 0 else None
-        changed_group = new_group is not self._current_group
+        changed_group = was_color or new_group is not self._current_group
         changed_slot = self._current_slot != 0
         self._current_index = idx
         self._current_group = new_group
@@ -232,7 +427,12 @@ class AppState(QObject):
         if group is None or not self._group_in_tree(group):
             return
         if group is self._current_group:
+            if self._current_color is not None:
+                self._current_color = None
+                self.current_group_changed.emit(self._current_index)
+                self.current_slot_changed.emit(self._current_slot)
             return
+        self._current_color = None
         old_slot = self._current_slot
         self._current_group = group
         self._current_index = self._top_level_index_of(group)
@@ -400,7 +600,7 @@ class AppState(QObject):
             return None
         child = Group(
             name=self._next_child_name(parent),
-            key=self._next_key(),
+            key=self.next_key(),
             slots=[StageSlot(
                 parent_slot=parent_slot_index,
                 parent_stage=parent_stage,
@@ -419,20 +619,28 @@ class AppState(QObject):
             idx += 1
         return _("子组 {n}").format(n=idx)
 
-    def _next_key(self) -> str:
-        used = {
-            _node.key
-            for _node, _slot in self.iter_all_slots(self._groups)
-            if _node.key
-        }
+    def used_keys(self) -> set[str]:
+        from app.core.textures import restore_texture_sources, section_ranges, without_managed
+        import re
+        used = {" ".join(key.upper().split()) for node, _slot in self.iter_all_slots(self._groups) for key in (node.key, node.back) if key}
+        used.update(" ".join(key.upper().split()) for color in self.color_groups() for key in (color.key, color.back) if key)
+        lines = without_managed(restore_texture_sources(self._doc.raw_lines)) if self._doc else []
+        for name, start, end in section_ranges(lines):
+            if name.casefold().startswith("key"):
+                for line in lines[start + 1:end]:
+                    match = re.match(r"\s*(?:key|back)\s*=\s*(.*?)\s*(?:;.*)?$", line, re.I)
+                    if match:
+                        used.add(" ".join(match[1].upper().split()))
+        return used
+
+    def next_key(self) -> str:
+        used = self.used_keys()
         pool = [
             "VK_RIGHT", "VK_LEFT", "VK_UP", "VK_DOWN",
-            "VK_F1", "VK_F2", "VK_F3", "VK_F4",
+            *[f"VK_F{n}" for n in range(1, 13)],
+            "VK_HOME", "VK_END", "VK_PRIOR", "VK_NEXT", "VK_RBUTTON", "VK_MBUTTON",
         ]
-        for k in pool:
-            if k not in used:
-                return k
-        return "VK_RIGHT"
+        return next((key for key in pool if key not in used), "VK_RIGHT")
 
     def remove_slot(self, idx: int) -> None:
         """移除当前组的第 idx 个挂载点（解除挂载，丢弃该挂载点配置）。"""
@@ -446,11 +654,7 @@ class AppState(QObject):
         self.current_slot_changed.emit(self._current_slot)
 
     def _next_var_for(self, g: Group) -> str:
-        used = {
-            slot.var
-            for _node, slot in self.iter_all_slots(self._groups)
-            if slot.var
-        }
+        used = self.used_variables()
         idx = 1
         while f"$switch{idx}" in used:
             idx += 1

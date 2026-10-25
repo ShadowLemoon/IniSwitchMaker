@@ -239,6 +239,7 @@ def save_project(
     game: str = "auto",
     fixed_group: FixedGroup | None = None,
     simple_skips: list[SimpleSkipMember] | None = None,
+    texture_project=None,
 ) -> Path:
     """atomic 写工程文件。"""
     target = project_path_for(ini_path)
@@ -255,10 +256,45 @@ def save_project(
         "simple_skips": [_member_to_dict(m) for m in (simple_skips or [])],
         "groups": [_group_to_dict(g) for g in groups],
     }
+    if texture_project is not None:
+        payload["color_groups"] = [dataclasses.asdict(g) for g in texture_project.color_groups]
+        payload["texture_resources"] = [dataclasses.asdict(r) for r in texture_project.resources]
+        payload["group_order"] = list(texture_project.group_order)
+        payload["texture_sources"] = texture_project.source_records
     tmp = target.with_suffix(target.suffix + ".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, target)
     return target
+
+
+def load_texture_project(ini_path: Path):
+    """独立加载可选字段；格式错误明确阻止打开，不丢弃用户贴图配置。"""
+    from app.models.texture import ColorGroup, TextureProject, TextureResource
+    target = project_path_for(ini_path)
+    if not target.exists():
+        return TextureProject()
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+        groups = []
+        for item in data.get("color_groups", []):
+            if not isinstance(item, dict):
+                raise ValueError("换色组格式错误")
+            g = ColorGroup(**item)
+            if not all(isinstance(v, str) for v in (g.name, g.key, g.back, g.var)) or not isinstance(g.slots, list) or not all(isinstance(s, str) for s in g.slots) or not isinstance(g.stages, list) or not g.stages or not all(isinstance(s, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in s.items()) for s in g.stages):
+                raise ValueError("换色组格式错误")
+            groups.append(g)
+        resources = [TextureResource(**item) for item in data.get("texture_resources", [])]
+        if not all(isinstance(r.name, str) and isinstance(r.path, str) for r in resources):
+            raise ValueError("贴图资源格式错误")
+        order = data.get("group_order", [])
+        if not isinstance(order, list) or not all(isinstance(s, str) for s in order):
+            raise ValueError("组顺序格式错误")
+        records = data.get("texture_sources", {})
+        if not isinstance(records, dict) or not all(isinstance(k, str) and isinstance(v, list) and all(isinstance(line, str) for line in v) for k, v in records.items()):
+            raise ValueError("贴图来源记录格式错误")
+        return TextureProject(groups, resources, order, records)
+    except (TypeError, ValueError, AttributeError, OSError) as exc:
+        raise ProjectFileError("贴图工程无法读取，请检查工程或恢复历史：" + str(exc)) from exc
 
 
 def _dict_to_simple_skip(data: dict) -> SimpleSkipMember | None:

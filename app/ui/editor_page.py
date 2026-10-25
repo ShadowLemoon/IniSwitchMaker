@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QSplitter,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -33,7 +34,10 @@ from app.core.migrator import (
     apply_migration,
     prepare_migration,
 )
-from app.core.project import load_project, save_project
+from app.core.project import load_project, load_texture_project, save_project
+from app.ui.color_matrix import ColorMatrix
+from app.ui.texture_pool import TexturePool
+from app.ui.resource_manager import ResourceManager
 from app.core.rollback import (
     RollbackError,
     create_rollback_point,
@@ -95,6 +99,7 @@ class EditorPage(QWidget, RetranslatableMixin):
                 game=self._state.game().value,
                 fixed_group=self._state.fixed_group(),
                 simple_skips=self._state.simple_skips(),
+                texture_project=self._state.texture_project(),
             )
         except OSError:
             pass
@@ -142,6 +147,9 @@ class EditorPage(QWidget, RetranslatableMixin):
         self.lbl_path = CaptionLabel("")
         self.lbl_path.setTextInteractionFlags(Qt.TextSelectableByMouse)
         bar.addWidget(self.lbl_path, 1)
+        self.btn_resources = PushButton(FluentIcon.PHOTO, _("资源管理"))
+        self.btn_resources.clicked.connect(self._open_resources)
+        bar.addWidget(self.btn_resources)
         root.addLayout(bar)
 
         # 三栏
@@ -151,7 +159,12 @@ class EditorPage(QWidget, RetranslatableMixin):
         splitter.setStyleSheet("QSplitter::handle { background: transparent; }")
 
         self.parts_pool = PartsPool(self._state)
-        splitter.addWidget(self.parts_pool)
+        self.texture_pool = TexturePool(self._state)
+        self.texture_pool.refresh_requested.connect(self._refresh_texture_sources)
+        self.pool_stack = QStackedWidget()
+        self.pool_stack.addWidget(self.parts_pool)
+        self.pool_stack.addWidget(self.texture_pool)
+        splitter.addWidget(self.pool_stack)
 
         self.group_list = GroupList(self._state)
         splitter.addWidget(self.group_list)
@@ -169,8 +182,13 @@ class EditorPage(QWidget, RetranslatableMixin):
         right_splitter.setHandleWidth(6)
         right_splitter.setStyleSheet("QSplitter::handle { background: transparent; }")
         self.stage_matrix = StageMatrix(self._state)
+        self.color_matrix = ColorMatrix(self._state)
+        self.matrix_stack = QStackedWidget()
+        self.matrix_stack.addWidget(self.stage_matrix)
+        self.matrix_stack.addWidget(self.color_matrix)
+        self._state.current_group_changed.connect(self._switch_group_type)
         self.preview = PreviewPanel(self._state)
-        right_splitter.addWidget(self.stage_matrix)
+        right_splitter.addWidget(self.matrix_stack)
         right_splitter.addWidget(self.preview)
         right_splitter.setSizes([520, 320])
         right_layout.addWidget(right_splitter, 1)
@@ -192,6 +210,55 @@ class EditorPage(QWidget, RetranslatableMixin):
         self._suppress_game_signal = False
         if not self.lbl_path.text() or self.lbl_path.text() == _("（未加载 ini）"):
             self.lbl_path.setText(_("（未加载 ini）"))
+
+    def _switch_group_type(self, index) -> None:
+        color = self._state.current_color_group() is not None
+        self.pool_stack.setCurrentIndex(1 if color else 0)
+        self.matrix_stack.setCurrentIndex(1 if color else 0)
+
+    def _open_resources(self) -> None:
+        if self._state.document() is not None:
+            dialog = ResourceManager(self._state, self.window())
+            dialog.exec()
+            dialog.deleteLater()
+
+    def _refresh_texture_sources(self) -> None:
+        doc = self._state.document()
+        if doc is None:
+            return
+        try:
+            refreshed = parse_ini(doc.path)
+        except Exception as exc:
+            InfoBar.error(title=_("读取来源失败"), content=str(exc), parent=self, duration=5000)
+            return
+        if refreshed.source_sha256 == doc.source_sha256:
+            return
+        if not MessageBox(_("重新读取来源"), _("读取磁盘最新 INI，不写回文件。保留换色配置；来源变化的槽须移出重加确认，失效槽须修复或移出。普通部位变化将执行迁移。"), self.window()).exec():
+            return
+        migration = self._run_migration(refreshed, self._state.groups(), self._state.fixed_group(), cancel_text=_("取消刷新"))
+        if migration is None:
+            return
+        project = self._state.texture_project()
+        color = self._state.current_color_group()
+        group_path = self._group_index_path(self._state.groups(), self._state.current_group())
+        slot_index = self._state.current_slot_index()
+        self._loading = True
+        try:
+            self._state.replace_document(refreshed)
+            self._state.restore_project_configuration(migration.groups, migration.fixed_group, self._state.simple_skips())
+            self._state.restore_textures(project)
+            if color is not None:
+                self._state.select_color_group(color)
+            else:
+                group = self._group_at_index_path(migration.groups, group_path)
+                if group is None:
+                    self._state.set_current_group(-1)
+                else:
+                    self._state.set_current_group_ref(group)
+                    self._state.set_current_slot(slot_index)
+        finally:
+            self._loading = False
+        self._schedule_persist()
 
     # ---- 行为 ----
     def _on_open(self) -> None:
@@ -371,6 +438,8 @@ class EditorPage(QWidget, RetranslatableMixin):
             self._state.current_group(),
         )
         current_slot_index = self._state.current_slot_index()
+        current_color_group = self._state.current_color_group()
+        texture_project = self._state.texture_project()
         groups_for_save = self._state.groups()
         fixed_group_for_save = self._state.fixed_group()
         simple_skips_for_save = list(self._state.simple_skips())
@@ -399,6 +468,9 @@ class EditorPage(QWidget, RetranslatableMixin):
                 self._state.game(),
                 simple_skips=simple_skips_for_save,
                 fixed_group=fixed_group_for_save,
+                color_groups=self._state.color_groups(),
+                texture_resources=texture_project.resources,
+                texture_sources=texture_project.source_records,
             )
         except Exception as e:  # noqa: BLE001
             InfoBar.error(
@@ -471,11 +543,14 @@ class EditorPage(QWidget, RetranslatableMixin):
                     migration.fixed_group,
                     simple_skips_for_save,
                 )
+                self._state.restore_textures(texture_project)
                 restored_group = self._group_at_index_path(
                     migration.groups,
                     current_group_path,
                 )
-                if restored_group is None:
+                if current_color_group is not None:
+                    self._state.select_color_group(current_color_group)
+                elif restored_group is None:
                     self._state.set_current_group(-1)
                 else:
                     self._state.set_current_group_ref(restored_group)
@@ -529,6 +604,11 @@ class EditorPage(QWidget, RetranslatableMixin):
 
         # 2. 读取工程。指纹一致时直接恢复；不一致时先完成迁移选择，
         #    再注入 state，避免用户取消映射后污染当前状态或覆盖旧工程。
+        try:
+            texture_project = load_texture_project(doc.path)
+        except Exception as exc:
+            InfoBar.error(title=_("贴图工程读取失败"), content=str(exc), parent=self, duration=6000)
+            return False
         proj = load_project(doc.path)
         project_matches = (
             proj is not None
@@ -616,6 +696,11 @@ class EditorPage(QWidget, RetranslatableMixin):
             if gk != GameKind.AUTO:
                 self._state.set_game(gk)
                 self._sync_game_combo(gk)
+
+        self._state.restore_textures(texture_project)
+        roots = self._state.root_groups()
+        if roots and roots[0] in self._state.color_groups():
+            self._state.select_color_group(roots[0])
 
         # 5. 已有工程（包括本次已迁移）不重复弹解析警告。
         if doc.warnings and proj is None:

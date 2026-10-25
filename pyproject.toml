@@ -7,6 +7,7 @@ requires-python = ">=3.13"
 dependencies = [
     "pyinstaller>=6.21.0",
     "pyside6-fluent-widgets>=1.11.2",
+    "pillow>=13.0.0",
 ]
 
 [dependency-groups]

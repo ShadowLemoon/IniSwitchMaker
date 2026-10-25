@@ -7,6 +7,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from app.models.texture import TextureResource, TextureSlot
+
 
 @dataclass
 class DrawCall:
@@ -128,4 +130,7 @@ class IniDocument:
     """已存在的全局变量名集合（带 $ 前缀），导出时避免重名。"""
 
     warnings: list[str] = field(default_factory=list)
+
+    texture_slots: list[TextureSlot] = field(default_factory=list)
+    texture_resources: list[TextureResource] = field(default_factory=list)
     """解析时收集的警告，例如检测到已含切换逻辑、Key 节等。"""

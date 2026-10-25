@@ -59,3 +59,11 @@ msgstr ""
 
 msgid "同一个新部位不能同时对应多个旧部位，请重新选择。"
 msgstr ""
+
+#: app/ui/resource_manager.py
+msgid "忽略 Alpha（显示 RGB）"
+msgstr "Ignore Alpha (show RGB)"
+
+#: app/ui/resource_manager.py
+msgid "仅改变预览，显示透明区域的原始颜色，不修改图片。"
+msgstr "Preview only: show the original colors in transparent areas without modifying the image."

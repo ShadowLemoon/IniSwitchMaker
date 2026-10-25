@@ -289,6 +289,8 @@ def parse_ini(path: str | Path) -> IniDocument:
     # parts_fingerprint：业务指纹，基于部位列表
     doc.parts_fingerprint = _compute_parts_fingerprint(doc)
 
+    from app.core.textures import scan_textures
+    doc.texture_slots, doc.texture_resources = scan_textures(lines)
     return doc
 
 

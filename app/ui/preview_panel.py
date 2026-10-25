@@ -78,6 +78,19 @@ class PreviewPanel(QWidget, RetranslatableMixin):
             self.edit.setPlainText(_("; 预览生成失败：{err}").format(err=e))
 
     def _refresh_group_snippet(self) -> None:
+        color = self._state.current_color_group()
+        if color is not None:
+            from app.core.textures import render_slot_texture
+            doc = self._state.document()
+            slots = {s.id: s for s in doc.texture_slots} if doc else {}
+            lines = []
+            for identity in color.slots:
+                if identity not in slots:
+                    raise ValueError(_("源贴图槽已消失：") + identity)
+                slot = slots[identity]
+                lines.extend(["; " + slot.name, *render_slot_texture(slot, color), ""])
+            self.edit.setPlainText("\n".join(lines) or _("; 尚未加入贴图槽"))
+            return
         g = self._state.current_group()
         slot = self._state.current_slot()
         if g is None or slot is None:
@@ -112,5 +125,8 @@ class PreviewPanel(QWidget, RetranslatableMixin):
                 self._state.game(),
                 simple_skips=self._state.simple_skips(),
                 fixed_group=self._state.fixed_group(),
+                color_groups=self._state.color_groups(),
+                texture_resources=self._state.texture_project().resources,
+                texture_sources=self._state.texture_project().source_records,
             )
         )

@@ -84,8 +84,8 @@ class GroupMetaBar(QWidget, RetranslatableMixin):
         self._refresh()
 
     def _refresh(self) -> None:
-        g = self._state.current_group()
-        slot = self._state.current_slot()
+        g = self._state.selected_group()
+        slot = self._state.current_color_group() or self._state.current_slot()
         enabled = g is not None and slot is not None
         for editor in (self.edit_name, self.edit_key, self.edit_back, self.edit_var):
             editor.setEnabled(enabled)
@@ -99,7 +99,10 @@ class GroupMetaBar(QWidget, RetranslatableMixin):
         finally:
             self._suspend_emit = False
 
-        if slot is not None:
+        color = self._state.current_color_group()
+        self.lbl_var.setText(_("变量：") if color else _("挂载点变量："))
+        self.slot_hint.setVisible(color is None)
+        if slot is not None and color is None:
             parent = self._state.parent_of(g) if g is not None else None
             if parent is None:
                 self.slot_hint.setText(_("根挂载点"))
@@ -123,6 +126,7 @@ class GroupMetaBar(QWidget, RetranslatableMixin):
             conflicts = group_key_section_conflicts(
                 self._state.groups(),
                 tuple(doc.source_section_names) if doc is not None else (),
+                self._state.color_groups(),
             )
             for (gid, _sidx), name in conflicts.items():
                 if gid == id(g):
@@ -144,7 +148,7 @@ class GroupMetaBar(QWidget, RetranslatableMixin):
     def _on_name_done(self) -> None:
         if self._suspend_emit:
             return
-        g = self._state.current_group()
+        g = self._state.selected_group()
         if g is None:
             return
         value = self.edit_name.text().strip()
@@ -156,7 +160,7 @@ class GroupMetaBar(QWidget, RetranslatableMixin):
     def _on_key_done(self) -> None:
         if self._suspend_emit:
             return
-        g = self._state.current_group()
+        g = self._state.selected_group()
         if g is None:
             return
         value = self.edit_key.text().strip()
@@ -168,7 +172,7 @@ class GroupMetaBar(QWidget, RetranslatableMixin):
     def _on_back_done(self) -> None:
         if self._suspend_emit:
             return
-        g = self._state.current_group()
+        g = self._state.selected_group()
         if g is None:
             return
         value = self.edit_back.text().strip()
@@ -180,7 +184,7 @@ class GroupMetaBar(QWidget, RetranslatableMixin):
     def _on_var_done(self) -> None:
         if self._suspend_emit:
             return
-        slot = self._state.current_slot()
+        slot = self._state.current_color_group() or self._state.current_slot()
         if slot is None:
             return
         raw = self.edit_var.text().strip()
