@@ -385,6 +385,7 @@ class ProjectEntry:
     game: str              # GameKind.value
     group_count: int       # 组数量
     ini_stem: str          # 源 ini 文件名（不含后缀），UI 主标识
+    parts_fingerprint: str = ""  # 工程保存时的部位指纹，供移动 ini 后匹配
 
 
 def list_projects() -> list[ProjectEntry]:
@@ -415,6 +416,7 @@ def list_projects() -> list[ProjectEntry]:
             game=str(data.get("game", "auto")),
             group_count=len(data.get("groups", []) or []),
             ini_stem=source_p.stem,
+            parts_fingerprint=str(data.get("parts_fingerprint", "")),
         ))
     entries.sort(key=lambda e: e.saved_at, reverse=True)
     return entries
@@ -426,3 +428,58 @@ def delete_project_file(file_path: Path) -> None:
         file_path.unlink()
     except FileNotFoundError:
         pass
+
+
+def find_relocation_candidates(
+    ini_path: Path, parts_fingerprint: str
+) -> list[ProjectEntry]:
+    """查找可跟随到 ini_path 的旧工程：源 ini 已不存在且部位指纹一致。
+
+    新路径已有工程、或指纹为空时不返回候选；沿用 list_projects 的最新在前顺序。
+    """
+    if not parts_fingerprint or project_path_for(ini_path).exists():
+        return []
+    return [
+        e for e in list_projects()
+        if not e.source_exists and e.parts_fingerprint == parts_fingerprint
+    ]
+
+
+def relocate_project(old_file: Path, new_ini_path: Path) -> Path:
+    """让旧工程跟随 ini 的移动或重命名：写入新路径对应的工程文件并删除旧文件。
+
+    同时迁移旧路径下的回滚点。新路径已有工程时拒绝，不覆盖。
+    """
+    from app.core.rollback import relocate_rollback_points
+
+    new_ini_path = Path(new_ini_path)
+    target = project_path_for(new_ini_path)
+    if target.exists():
+        raise ProjectFileError(f"目标路径已有工程：{target.name}")
+    try:
+        data = json.loads(old_file.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError) as exc:
+        raise ProjectFileError(f"旧工程无法读取：{exc}") from exc
+    if not isinstance(data, dict):
+        raise ProjectFileError("旧工程格式错误")
+    old_ini = str(data.get("source_ini_path", ""))
+    data["source_ini_path"] = str(new_ini_path.resolve())
+    tmp = target.with_suffix(target.suffix + ".tmp")
+    try:
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, target)
+    except OSError as exc:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise ProjectFileError(f"写入新工程失败：{exc}") from exc
+    # 新工程已落盘；回滚点迁移失败不影响工程跟随，旧工程在此之后才删除。
+    if old_ini:
+        try:
+            relocate_rollback_points(Path(old_ini), new_ini_path)
+        except OSError:
+            pass
+    if old_file != target:
+        delete_project_file(old_file)
+    return target

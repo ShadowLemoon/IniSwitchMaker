@@ -192,6 +192,39 @@ def create_rollback_point(ini_path: str | Path, reason: str) -> RollbackEntry:
     return entry
 
 
+def relocate_rollback_points(old_ini_path: str | Path, new_ini_path: str | Path) -> int:
+    """把旧路径的回滚点移到新路径目录，并改写元数据中的源路径。返回移动数量。"""
+    old, new = Path(old_ini_path), Path(new_ini_path)
+    old_dir, new_dir = _rollback_dir(old), _rollback_dir(new)
+    if not old_dir.is_dir() or old_dir == new_dir:
+        return 0
+    new_dir.mkdir(parents=True, exist_ok=True)
+    moved = 0
+    for meta in sorted(old_dir.glob("*.json")):
+        snapshot = _snapshot_from_meta(meta)
+        try:
+            data = json.loads(meta.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            continue
+        if snapshot is None or not isinstance(data, dict):
+            continue
+        dst_meta, dst_snap = new_dir / meta.name, new_dir / snapshot.name
+        if dst_meta.exists() or dst_snap.exists():
+            continue
+        data["source_ini_path"] = str(new.resolve())
+        tmp = dst_meta.with_suffix(dst_meta.suffix + ".tmp")
+        shutil.move(str(snapshot), dst_snap)
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, dst_meta)
+        meta.unlink()
+        moved += 1
+    try:
+        old_dir.rmdir()
+    except OSError:
+        pass
+    return moved
+
+
 def restore_rollback_point(entry: RollbackEntry) -> None:
     """用回滚点原子覆盖它记录的源 ini。"""
     if not entry.ini_path.is_file():

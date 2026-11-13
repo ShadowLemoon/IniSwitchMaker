@@ -4,8 +4,11 @@
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QTableWidgetItem,
@@ -22,7 +25,12 @@ from qfluentwidgets import (
     TableWidget,
 )
 
-from app.core.project import ProjectEntry, delete_project_file, list_projects
+from app.core.project import (
+    ProjectEntry,
+    delete_project_file,
+    list_projects,
+    relocate_project,
+)
 from app.i18n.core import _
 from app.i18n.retranslatable import RetranslatableMixin
 from app.ui.info_bar import InfoBar
@@ -70,6 +78,9 @@ class ProjectHistoryDialog(MessageBoxBase, RetranslatableMixin):
         self.btn_delete = PushButton(FluentIcon.DELETE, "")
         self.btn_delete.clicked.connect(self._on_delete)
         bar.addWidget(self.btn_delete)
+        self.btn_repoint = PushButton(FluentIcon.FOLDER, "")
+        self.btn_repoint.clicked.connect(self._on_repoint)
+        bar.addWidget(self.btn_repoint)
         bar.addStretch(1)
         self.viewLayout.addLayout(bar)
 
@@ -100,6 +111,7 @@ class ProjectHistoryDialog(MessageBoxBase, RetranslatableMixin):
         self.cancelButton.setText(_("关闭"))
         self.btn_delete.setText(_("删除"))
         self.btn_refresh.setText(_("刷新"))
+        self.btn_repoint.setText(_("重新指向…"))
         self.table.setHorizontalHeaderLabels([
             _("名称"), _("游戏"), _("组数"), _("保存时间"), _("源 ini 路径"),
         ])
@@ -152,6 +164,40 @@ class ProjectHistoryDialog(MessageBoxBase, RetranslatableMixin):
             return
         self._selected_source = str(e.source_ini_path)
         self.accept()
+
+    def _on_repoint(self) -> None:
+        """让源 ini 已丢失的工程手动指向移动或重命名后的新 ini。"""
+        e = self._current_entry()
+        if e is None:
+            InfoBar.warning(
+                title=_("未选中"), content=_("请先选择一行工程。"),
+                parent=self, position=InfoBarPosition.TOP, duration=2500,
+            )
+            return
+        if e.source_exists:
+            InfoBar.warning(
+                title=_("无需重新指向"), content=_("该工程的源 ini 仍然存在。"),
+                parent=self, position=InfoBarPosition.TOP, duration=3000,
+            )
+            return
+        path, _f = QFileDialog.getOpenFileName(
+            self, _("选择新的 ini 文件"), "", _("ini 文件 (*.ini);;所有文件 (*.*)")
+        )
+        if not path:
+            return
+        try:
+            relocate_project(e.file_path, Path(path))
+        except Exception as exc:  # noqa: BLE001
+            InfoBar.error(
+                title=_("重新指向失败"), content=str(exc),
+                parent=self, position=InfoBarPosition.TOP, duration=5000,
+            )
+            return
+        InfoBar.success(
+            title=_("工程已迁移"), content=Path(path).name,
+            parent=self, position=InfoBarPosition.TOP, duration=2500,
+        )
+        self._refresh()
 
     def _on_delete(self) -> None:
         e = self._current_entry()

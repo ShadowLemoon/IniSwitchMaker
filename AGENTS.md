@@ -26,6 +26,7 @@ IniSwitchMaker 是面向 Windows 的 3DMigoto INI 切换组桌面编辑器，使
 - `app/core/ini_writer.py`：`IniDocument` + 切换组树 → 完整 INI；写回前移除旧 ISWM 托管区并重建。嵌套组按挂载点生成 Key Section 与路径化条件，父档未接管成员直出。
 - `app/core/project.py`：`.iswm.json` 工程的兼容加载与原子保存（`slots`/`children` 递归、旧格式兼容）。
 - `app/core/migrator.py`：源部位变化后的同 Section 增量迁移与各挂载点档位索引重排（递归整棵树）。
+- 工程跟随 ini 移动：`project.find_relocation_candidates()` 按“源 ini 已不存在且 `parts_fingerprint` 一致”找旧工程，`relocate_project()` 改写 `source_ini_path` 写到新路径工程文件、迁移回滚点并删除旧工程，目标已有工程时拒绝覆盖。打开 ini 时由 `editor_page` 询问，工程历史对话框提供手动“重新指向…”；不做指纹不一致的宽松匹配。
 - `app/core/rollback.py`：保存前、恢复前回滚点的创建与恢复。
 - `app/ui/editor_page.py`：打开、保存、回滚、工程恢复与迁移流程入口。
 - `app/ui/state.py`：界面共享状态与信号；当前挂载点、候选池、跨链互斥与联动规则；各面板通过 `AppState` 通信，不直接互相操作。

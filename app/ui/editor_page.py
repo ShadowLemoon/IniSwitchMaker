@@ -34,7 +34,13 @@ from app.core.migrator import (
     apply_migration,
     prepare_migration,
 )
-from app.core.project import load_project, load_texture_project, save_project
+from app.core.project import (
+    find_relocation_candidates,
+    load_project,
+    load_texture_project,
+    relocate_project,
+    save_project,
+)
 from app.ui.color_matrix import ColorMatrix
 from app.ui.texture_pool import TexturePool
 from app.ui.resource_manager import ResourceManager
@@ -588,6 +594,39 @@ class EditorPage(QWidget, RetranslatableMixin):
         if loaded and self._state.document() is not None:
             self._persist_project()
 
+    def _offer_follow_moved_project(self, doc) -> None:
+        """新路径没有工程时，询问是否让指纹一致、源文件已不存在的旧工程跟随过来。"""
+        candidates = find_relocation_candidates(doc.path, doc.parts_fingerprint)
+        if not candidates:
+            return
+        mb = MessageBox(
+            _("检测到 ini 已移动"),
+            _("以下工程的源 ini 已不存在，但部位指纹与当前文件一致。选择要迁移到当前路径的工程，配置和回滚点都会保留；"
+              "迁移完成后旧路径下的工程记录会清理。\n\n当前：{p}").format(p=str(doc.path)),
+            self.window(),
+        )
+        combo = ComboBox(mb)
+        for e in candidates:
+            combo.addItem(f"{e.ini_stem}  ←  {e.source_ini_path}  ({e.saved_at})")
+        mb.textLayout.addWidget(combo)
+        mb.yesButton.setText(_("迁移"))
+        mb.cancelButton.setText(_("不迁移"))
+        if not mb.exec():
+            return
+        entry = candidates[max(combo.currentIndex(), 0)]
+        try:
+            relocate_project(entry.file_path, doc.path)
+        except Exception as exc:  # noqa: BLE001
+            InfoBar.error(
+                title=_("工程迁移失败"), content=str(exc),
+                parent=self, position=InfoBarPosition.TOP, duration=5000,
+            )
+            return
+        InfoBar.success(
+            title=_("工程已迁移"), content=str(doc.path.name),
+            parent=self, position=InfoBarPosition.TOP, duration=3000,
+        )
+
     def _load_ini_inner(self, path: str) -> bool:
         # 1. 解析
         try:
@@ -609,6 +648,7 @@ class EditorPage(QWidget, RetranslatableMixin):
         except Exception as exc:
             InfoBar.error(title=_("贴图工程读取失败"), content=str(exc), parent=self, duration=6000)
             return False
+        self._offer_follow_moved_project(doc)
         proj = load_project(doc.path)
         project_matches = (
             proj is not None
