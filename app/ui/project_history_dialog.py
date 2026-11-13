@@ -194,7 +194,7 @@ class ProjectHistoryDialog(MessageBoxBase, RetranslatableMixin):
             )
             return
         InfoBar.success(
-            title=_("已重新指向"), content=Path(path).name,
+            title=_("工程已迁移"), content=Path(path).name,
             parent=self, position=InfoBarPosition.TOP, duration=2500,
         )
         self._refresh()

@@ -601,16 +601,16 @@ class EditorPage(QWidget, RetranslatableMixin):
             return
         mb = MessageBox(
             _("检测到 ini 已移动"),
-            _("以下工程的源 ini 已不存在，但部位指纹与当前文件一致。选择要跟随到当前路径的工程；"
-              "成功后旧工程文件将被删除。\n\n当前：{p}").format(p=str(doc.path)),
+            _("以下工程的源 ini 已不存在，但部位指纹与当前文件一致。选择要迁移到当前路径的工程，配置和回滚点都会保留；"
+              "迁移完成后旧路径下的工程记录会清理。\n\n当前：{p}").format(p=str(doc.path)),
             self.window(),
         )
         combo = ComboBox(mb)
         for e in candidates:
             combo.addItem(f"{e.ini_stem}  ←  {e.source_ini_path}  ({e.saved_at})")
         mb.textLayout.addWidget(combo)
-        mb.yesButton.setText(_("跟随"))
-        mb.cancelButton.setText(_("不跟随"))
+        mb.yesButton.setText(_("迁移"))
+        mb.cancelButton.setText(_("不迁移"))
         if not mb.exec():
             return
         entry = candidates[max(combo.currentIndex(), 0)]
@@ -618,12 +618,12 @@ class EditorPage(QWidget, RetranslatableMixin):
             relocate_project(entry.file_path, doc.path)
         except Exception as exc:  # noqa: BLE001
             InfoBar.error(
-                title=_("工程跟随失败"), content=str(exc),
+                title=_("工程迁移失败"), content=str(exc),
                 parent=self, position=InfoBarPosition.TOP, duration=5000,
             )
             return
         InfoBar.success(
-            title=_("工程已跟随"), content=str(doc.path.name),
+            title=_("工程已迁移"), content=str(doc.path.name),
             parent=self, position=InfoBarPosition.TOP, duration=3000,
         )
 
