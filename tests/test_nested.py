@@ -871,6 +871,29 @@ class NestedPreviewTests(unittest.TestCase):
 class NestedQtTests(unittest.TestCase):
     """Qt 离屏：挂载点切换标签、左栏候选池过滤后空 Section 隐藏。"""
 
+    def setUp(self) -> None:
+        self._widgets: list = []
+
+    def _track(self, *widgets):
+        self._widgets.extend(widgets)
+        return widgets[0] if len(widgets) == 1 else widgets
+
+    def tearDown(self) -> None:
+        from PySide6.QtCore import QEvent
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication.instance()
+        for w in reversed(self._widgets):
+            try:
+                w.close()
+                w.deleteLater()
+            except RuntimeError:
+                pass
+        self._widgets.clear()
+        if app is not None:
+            app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            app.processEvents()
+
     def test_parts_pool_filters_sections_by_child_mount_candidates(self) -> None:
         import os
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -905,7 +928,7 @@ class NestedQtTests(unittest.TestCase):
             sections=sections,
         )
         state = AppState()
-        pool = PartsPool(state)
+        pool = self._track(PartsPool(state))
         pool.show()
         state.set_document(doc)
         state.set_groups([shoes])
@@ -965,7 +988,7 @@ class NestedQtTests(unittest.TestCase):
             sections=sections,
         )
         state = AppState()
-        pool = PartsPool(state)
+        pool = self._track(PartsPool(state))
         pool.show()
         state.set_document(doc)
         state.set_groups([shoes])
@@ -1022,8 +1045,7 @@ class NestedQtTests(unittest.TestCase):
             sections=sections,
         )
         state = AppState()
-        pool = PartsPool(state)
-        matrix = StageMatrix(state)
+        pool, matrix = self._track(PartsPool(state), StageMatrix(state))
         pool.show()
         matrix.show()
         state.set_document(doc)
@@ -1196,7 +1218,7 @@ class NestedQtTests(unittest.TestCase):
             sections=sections,
         )
         state = AppState()
-        pool = PartsPool(state)
+        pool = self._track(PartsPool(state))
         pool.show()
         state.set_document(doc)
         state.set_groups([shoes])
@@ -1257,9 +1279,9 @@ class NestedQtTests(unittest.TestCase):
             sections=sections,
         )
         state = AppState()
-        pool = PartsPool(state)
-        matrix = StageMatrix(state)
-        group_list = GroupList(state)
+        pool, matrix, group_list = self._track(
+            PartsPool(state), StageMatrix(state), GroupList(state)
+        )
         group_list.resize(300, 500)
         pool.show()
         matrix.show()
@@ -1312,9 +1334,9 @@ class NestedQtTests(unittest.TestCase):
             sections=sections,
         )
         state = AppState()
-        group_list = GroupList(state)
-        pool = PartsPool(state)
-        matrix = StageMatrix(state)
+        group_list, pool, matrix = self._track(
+            GroupList(state), PartsPool(state), StageMatrix(state)
+        )
         group_list.show()
         pool.show()
         matrix.show()
@@ -1374,7 +1396,7 @@ class NestedQtTests(unittest.TestCase):
             sections=sections,
         )
         state = AppState()
-        pool = PartsPool(state)
+        pool = self._track(PartsPool(state))
         pool.show()
         state.set_document(doc)
         state.set_groups([shoes, head])
@@ -1393,6 +1415,75 @@ class NestedQtTests(unittest.TestCase):
         _app.processEvents()
         self.assertTrue(state.is_managed_in_current_mount(body))
         self.assertFalse(state.is_managed_in_current_mount(hat))
+
+    def test_passthrough_display_rows_never_mutate_child_slot_or_writeback(self) -> None:
+        """子组内嵌自动常驻锁定行只做展示，不污染 slot.members，且保持 INI 写回完全不变。"""
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from app.core.ini_writer import render_full_ini
+        from app.ui.stage_matrix import StageMatrix
+        from app.ui.state import AppState
+
+        _app = QApplication.instance() or QApplication([])
+        base = draw("TextureOverrideBody", "基础身体 (100)", "100, 0, 0")
+        leg_a = draw("TextureOverrideBody", "腿A (50)", "50, 100, 0")
+        leg_b = draw("TextureOverrideBody", "腿B (60)", "60, 150, 0")
+        shoes = Group("鞋", "VK_UP")
+        shoes.slots = [
+            StageSlot(var="$shoes", members=[base, leg_a, leg_b], stages=[[0, 1, 2]])
+        ]
+        leg = Group("腿", "VK_DOWN")
+        leg.slots = [
+            StageSlot(
+                parent_slot=0,
+                parent_stage=0,
+                var="$leg",
+                members=[leg_a, leg_b],
+                stages=[[0], [1]],
+            )
+        ]
+        shoes.children.append(leg)
+        doc = IniDocument(
+            path=Path("sample.ini"),
+            encoding="utf-8",
+            line_ending="\n",
+            raw_lines=[
+                "[TextureOverrideBody]",
+                "hash = abcdef12",
+                "match_first_index = 0",
+                "; 基础身体 (100)",
+                "drawindexed = 100, 0, 0",
+                "; 腿A (50)",
+                "drawindexed = 50, 100, 0",
+                "; 腿B (60)",
+                "drawindexed = 60, 150, 0",
+                "",
+            ],
+            sections={
+                "TextureOverrideBody": [
+                    DrawCall("TextureOverrideBody", 0, "基础身体 (100)", "100, 0, 0", 4, False),
+                    DrawCall("TextureOverrideBody", 1, "腿A (50)", "50, 100, 0", 6, False),
+                    DrawCall("TextureOverrideBody", 2, "腿B (60)", "60, 150, 0", 8, False),
+                ]
+            },
+        )
+        before_ini = render_full_ini(doc, [shoes])
+        state = AppState()
+        matrix = self._track(StageMatrix(state))
+        matrix.show()
+        state.set_document(doc)
+        state.set_groups([shoes])
+        state.set_current_group_ref(leg, 0)
+        _app.processEvents()
+
+        # Row 0=Body 标题, Row 1=基础身体 [自动常驻]（对齐父表 Row 1）, Row 2=腿A, Row 3=腿B
+        self.assertEqual(matrix.table.rowCount(), 4)
+        self.assertTrue(matrix.is_passthrough_row(1))
+        self.assertIn("基础身体 (100)", matrix.table.verticalHeaderItem(1).text())
+        self.assertEqual(len(leg.slots[0].members), 2)
+        self.assertEqual(leg.slots[0].stages, [[0], [1]])
+        self.assertEqual(render_full_ini(doc, [shoes]), before_ini)
 
 
 if __name__ == "__main__":

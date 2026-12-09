@@ -43,6 +43,8 @@ class AppState(QObject):
     # 当前游戏类型改变（用户在下拉里切换、或加载 ini 时自动识别）
     game_changed = Signal(object)  # payload: GameKind
     resource_previews_changed = Signal()
+    # 当前编辑相对于已保存/已打开的源 INI 是否存在未写回更改
+    dirty_changed = Signal(bool)
 
     def __init__(self) -> None:
         super().__init__()
@@ -58,29 +60,53 @@ class AppState(QObject):
         self._current_color: ColorGroup | None = None
         self._root_order: list = []
         self._resource_preview_errors: dict = {}
+        self._unsaved_ini_changes: bool = False
+        self._suppress_dirty: bool = False
+        self.groups_changed.connect(self._mark_dirty_on_change)
+        self.game_changed.connect(lambda _g: self._mark_dirty_on_change())
+
+    @property
+    def unsaved_ini_changes(self) -> bool:
+        return self._unsaved_ini_changes
+
+    def set_dirty(self, dirty: bool) -> None:
+        value = bool(dirty) and self._doc is not None
+        if value != self._unsaved_ini_changes:
+            self._unsaved_ini_changes = value
+            self.dirty_changed.emit(value)
+
+    def _mark_dirty_on_change(self) -> None:
+        if self._suppress_dirty or self._doc is None:
+            return
+        self.set_dirty(True)
 
     # ---- 文档 ----
     def document(self) -> IniDocument | None:
         return self._doc
 
     def set_document(self, doc: IniDocument | None) -> None:
-        self._doc = doc
-        self._resource_preview_errors.clear()
-        from app.core.textures import generated_texture_resources
-        self._textures = TextureProject(resources=generated_texture_resources(doc.raw_lines) if doc else [])
-        self._current_color = None
-        self._root_order = []
-        # 切换 ini 时清空组、常显成员和简单跳过项
-        self._groups = []
-        self._fixed_group = FixedGroup()
-        self._simple_skips = []
-        self._current_index = -1
-        self._current_group = None
-        self._current_slot = 0
-        self.document_changed.emit(doc)
-        self.groups_changed.emit()
-        self.current_group_changed.emit(-1)
-        self.current_slot_changed.emit(-1)
+        self._suppress_dirty = True
+        try:
+            self._doc = doc
+            self._resource_preview_errors.clear()
+            from app.core.textures import generated_texture_resources
+            self._textures = TextureProject(resources=generated_texture_resources(doc.raw_lines) if doc else [])
+            self._current_color = None
+            self._root_order = []
+            # 切换 ini 时清空组、常显成员和简单跳过项
+            self._groups = []
+            self._fixed_group = FixedGroup()
+            self._simple_skips = []
+            self._current_index = -1
+            self._current_group = None
+            self._current_slot = 0
+            self.document_changed.emit(doc)
+            self.groups_changed.emit()
+            self.current_group_changed.emit(-1)
+            self.current_slot_changed.emit(-1)
+        finally:
+            self._suppress_dirty = False
+        self.set_dirty(False)
 
     def replace_document(self, doc: IniDocument) -> None:
         """刷新当前源 INI 快照，但保留组、常显、简单跳过项和当前选中组。"""
@@ -96,6 +122,10 @@ class AppState(QObject):
 
     def texture_sources(self) -> dict[str, list[str]]:
         return self._textures.source_records
+
+    def registered_resources(self) -> list[TextureResource]:
+        """只读返回当前工程登记的贴图资源列表（不触发 group_order 重算）。"""
+        return self._textures.resources
 
     def resource_preview_errors(self) -> dict:
         return self._resource_preview_errors
@@ -417,29 +447,42 @@ class AppState(QObject):
         if changed_slot or changed_group:
             self.current_slot_changed.emit(0 if idx >= 0 else -1)
 
-    def set_current_group_ref(self, group: Group) -> None:
-        """按对象引用选中任意节点（含子组）。
+    def set_current_group_ref(
+        self,
+        group: Group,
+        slot_index: int | None = None,
+    ) -> None:
+        """按对象引用选中任意节点（含子组）；可选同时定位到指定分表索引。
 
-        仅当目标组与当前选中组不同时才切换并重置挂载点；
-        同一个组的重复选中（如 group_list 刷新回显）不重置 current_slot，
-        避免编辑后跳回挂载点 0。
+        仅当目标组与当前选中组不同时才重置分表为 0（除非显式传入 slot_index）；
+        同一个组的重复选中不重置 current_slot，避免编辑后跳回分表 0。
         """
         if group is None or not self._group_in_tree(group):
             return
+        target_slot = (
+            slot_index
+            if slot_index is not None and 0 <= slot_index < len(group.slots)
+            else None
+        )
         if group is self._current_group:
+            slot_changed = target_slot is not None and target_slot != self._current_slot
+            if slot_changed:
+                self._current_slot = target_slot
             if self._current_color is not None:
                 self._current_color = None
                 self.current_group_changed.emit(self._current_index)
+                self.current_slot_changed.emit(self._current_slot)
+            elif slot_changed:
                 self.current_slot_changed.emit(self._current_slot)
             return
         self._current_color = None
         old_slot = self._current_slot
         self._current_group = group
         self._current_index = self._top_level_index_of(group)
-        self._current_slot = 0
+        self._current_slot = target_slot if target_slot is not None else 0
         self.current_group_changed.emit(self._current_index)
-        if old_slot != 0:
-            self.current_slot_changed.emit(0)
+        if old_slot != self._current_slot:
+            self.current_slot_changed.emit(self._current_slot)
 
     def current_slot_index(self) -> int:
         return self._current_slot
@@ -507,8 +550,12 @@ class AppState(QObject):
         return None
 
     # ---- 组内挂载点操作 ----
-    def add_slot_to_current_group(self, parent_stage: int) -> bool:
-        """给当前组新增一个挂载点（子组挂在父组某个档位）。
+    def add_slot_to_current_group(
+        self,
+        parent_stage: int,
+        parent_slot_index: int | None = None,
+    ) -> bool:
+        """给当前组新增一个分表（子组挂在父组某个档位）。
 
         仅子组有意义；根组恒 1 个挂载点。空档位（候选池为空）不能建挂载点。
         """
@@ -516,11 +563,22 @@ class AppState(QObject):
         current_slot = self.current_slot()
         if g is None or current_slot is None:
             return False
+        target_parent_slot = (
+            current_slot.parent_slot if parent_slot_index is None else parent_slot_index
+        )
+        return self.add_slot_to_group(g, target_parent_slot, parent_stage)
+
+    def add_slot_to_group(
+        self,
+        g: Group,
+        parent_slot_index: int,
+        parent_stage: int,
+    ) -> bool:
+        """给指定子组新增一个分表并切到该分表。"""
         parent = self.parent_of(g)
         if parent is None:
             return False  # 根组不允许加挂载点
         parent_group, _child_index = parent
-        parent_slot_index = current_slot.parent_slot
         if not (0 <= parent_slot_index < len(parent_group.slots)):
             return False
         parent_slot = parent_group.slots[parent_slot_index]
@@ -536,10 +594,68 @@ class AppState(QObject):
             parent_stage=parent_stage,
             var=self._next_var_for(g),
         ))
+        self._current_color = None
+        self._current_group = g
+        self._current_index = self._top_level_index_of(g)
         self._current_slot = len(g.slots) - 1
         self.groups_changed.emit()
+        self.current_group_changed.emit(self._current_index)
         self.current_slot_changed.emit(self._current_slot)
         return True
+
+    def available_mount_targets_for_child(
+        self,
+        child_group: Group,
+    ) -> list[tuple[int, int, int, int]]:
+        """返回子组可扩展挂载的全部上级目标：(parent_slot_idx, parent_stage_idx, free_count, total_count)。
+
+        跨父组全部分表扫描，排除空档、已挂载档及全部部位均已被兄弟分支占用的档位。
+        """
+        parent = self.parent_of(child_group)
+        if parent is None:
+            return []
+        parent_group, _child_index = parent
+        parent_path = self.find_group_path(self._groups, parent_group)
+        if parent_path is None:
+            return []
+
+        def member_is_available(member: SwitchMember) -> bool:
+            if self.is_fixed_member(member):
+                return False
+            for owner, owner_slot in self.iter_all_slots(self._groups):
+                if not any(same_member(existing, member) for existing in owner_slot.members):
+                    continue
+                owner_path = self.find_group_path(self._groups, owner)
+                if owner_path is None:
+                    continue
+                owner_is_ancestor = (
+                    owner is child_group
+                    or (
+                        len(owner_path) <= len(parent_path)
+                        and all(a is b for a, b in zip(owner_path, parent_path))
+                    )
+                )
+                if not owner_is_ancestor:
+                    return False
+            return True
+
+        existing_mounts = {(s.parent_slot, s.parent_stage) for s in child_group.slots}
+        targets: list[tuple[int, int, int, int]] = []
+        for p_slot_idx, p_slot in enumerate(parent_group.slots):
+            for stage_idx, stage in enumerate(p_slot.stages):
+                if not stage or (p_slot_idx, stage_idx) in existing_mounts:
+                    continue
+                valid_members = [
+                    p_slot.members[mi]
+                    for mi in stage
+                    if 0 <= mi < len(p_slot.members)
+                ]
+                if not valid_members:
+                    continue
+                free_count = sum(1 for m in valid_members if member_is_available(m))
+                if free_count > 0:
+                    targets.append((p_slot_idx, stage_idx, free_count, len(valid_members)))
+        return targets
 
     def available_child_stages(
         self,
@@ -644,14 +760,33 @@ class AppState(QObject):
 
     def remove_slot(self, idx: int) -> None:
         """移除当前组的第 idx 个挂载点（解除挂载，丢弃该挂载点配置）。"""
+        self.remove_slot_with_rules(idx)
+
+    def remove_slot_with_rules(self, idx: int) -> tuple[bool, str]:
+        """安全移除当前子组的第 idx 个分表；保护唯一分表与下级唯一挂载。"""
         g = self.current_group()
         if g is None or not (0 <= idx < len(g.slots)):
-            return
+            return False, ""
+        if self.parent_of(g) is None or len(g.slots) <= 1:
+            return False, _("至少保留一个分表；若不再需要请直接删除整个子组。")
+        # 检查下级子组是否只挂在这个分表上
+        for child in g.children:
+            mounted_here = [s for s in child.slots if s.parent_slot == idx]
+            if mounted_here and len(mounted_here) >= len(child.slots):
+                return False, _("此分表下挂有下级子组「{name}」的唯一分表，请先删除该下级子组。").format(
+                    name=child.name
+                )
+        for child in g.children:
+            child.slots = [s for s in child.slots if s.parent_slot != idx]
+            for s in child.slots:
+                if s.parent_slot > idx:
+                    s.parent_slot -= 1
         del g.slots[idx]
         if self._current_slot >= len(g.slots):
             self._current_slot = max(0, len(g.slots) - 1)
         self.groups_changed.emit()
         self.current_slot_changed.emit(self._current_slot)
+        return True, ""
 
     def _next_var_for(self, g: Group) -> str:
         used = self.used_variables()
@@ -860,21 +995,77 @@ class AppState(QObject):
         slot = self.current_slot()
         if slot is None:
             return
-        if len(slot.stages) < 1:
-            slot.stages.append([])
-        else:
-            slot.stages.append([])
+        slot.sync_stage_names()
+        slot.stages.append([])
+        slot.stage_names.append("")
         self.groups_changed.emit()
 
-    def remove_last_stage_from_current_slot(self) -> None:
-        """删除当前挂载点的最后一个档位；挂有子组时拦截。"""
+    def rename_stage(self, stage_idx: int, name: str) -> None:
+        """重命名当前分表的第 stage_idx 档（空字符串表示恢复默认 '档 N'）。"""
+        slot = self.current_slot()
+        if slot is None or not (0 <= stage_idx < len(slot.stages)):
+            return
+        slot.sync_stage_names()
+        cleaned = name.strip()
+        if slot.stage_names[stage_idx] == cleaned:
+            return
+        slot.stage_names[stage_idx] = cleaned
+        self.groups_changed.emit()
+
+    def duplicate_stage(self, stage_idx: int) -> int:
+        """在右侧复制当前分表的第 stage_idx 档，同步后方子组的 parent_stage。返回新档位索引。"""
+        g = self.current_group()
+        slot = self.current_slot()
+        if g is None or slot is None or not (0 <= stage_idx < len(slot.stages)):
+            return -1
+        slot_index = self._slot_index_in(g, slot)
+        slot.sync_stage_names()
+        insert_at = stage_idx + 1
+        slot.stages.insert(insert_at, list(slot.stages[stage_idx]))
+        src_name = slot.stage_names[stage_idx]
+        dup_name = _("{name} 副本").format(name=src_name) if src_name else ""
+        slot.stage_names.insert(insert_at, dup_name)
+        for child in g.children:
+            for s in child.slots:
+                if s.parent_slot == slot_index and s.parent_stage >= insert_at:
+                    s.parent_stage += 1
+        self.groups_changed.emit()
+        return insert_at
+
+    def set_stage_all_checked(self, stage_idx: int, checked: bool) -> None:
+        """全选或清空当前分表的指定档位。"""
+        slot = self.current_slot()
+        if slot is None or not (0 <= stage_idx < len(slot.stages)):
+            return
+        new_members = list(range(len(slot.members))) if checked else []
+        if slot.stages[stage_idx] == new_members:
+            return
+        slot.stages[stage_idx] = new_members
+        self.groups_changed.emit()
+
+    def set_member_all_stages(self, member_idx: int, checked: bool) -> None:
+        """在当前分表的所有档位中勾选或取消指定成员。"""
+        slot = self.current_slot()
+        if slot is None or not (0 <= member_idx < len(slot.members)):
+            return
+        changed = False
+        for stage in slot.stages:
+            if checked and member_idx not in stage:
+                stage.append(member_idx)
+                changed = True
+            elif not checked and member_idx in stage:
+                stage.remove(member_idx)
+                changed = True
+        if changed:
+            self.groups_changed.emit()
+
+    def remove_last_stage_from_current_slot(self) -> tuple[bool, str]:
+        """删除当前挂载点的最后一个档位；挂有子组时拦截并返回 (是否成功, 提示)。"""
         slot = self.current_slot()
         if slot is None or not slot.stages:
-            return
+            return False, ""
         stage_idx = len(slot.stages) - 1
-        ok, _msg = self.delete_stage_with_rules(stage_idx)
-        if ok:
-            self.groups_changed.emit()
+        return self.delete_stage_with_rules(stage_idx)
 
     def delete_stage_with_rules(self, stage_idx: int) -> tuple[bool, str]:
         """删除当前挂载点的第 stage_idx 个档位。
@@ -882,7 +1073,8 @@ class AppState(QObject):
         联动规则：
             - 档位上挂有子组且该子组还有其他挂载点 → 允许，解除该挂载点；
             - 档位上挂有子组且是最后挂载点 → 禁止；
-            - 无子组 → 直接删除。
+            - 无子组 → 直接删除；
+            - 无论该档是否直接挂有子组，所有挂在更靠后档位上的子组 `parent_stage` 必须同步减 1。
         返回 (是否成功, 提示文案)。
         """
         g = self.current_group()
@@ -895,30 +1087,54 @@ class AppState(QObject):
 
         mounted_children = self._children_mounted_on(g, slot_index, stage_idx)
         if not mounted_children:
+            slot.sync_stage_names()
             del slot.stages[stage_idx]
+            if stage_idx < len(slot.stage_names):
+                del slot.stage_names[stage_idx]
+            # 关键：所有挂在更靠后档位上的子组 parent_stage 必须同步平移
+            for child in g.children:
+                for s in child.slots:
+                    if s.parent_slot == slot_index and s.parent_stage > stage_idx:
+                        s.parent_stage -= 1
             self.groups_changed.emit()
             return True, ""
 
-        # 档位上挂了子组：检查是否还有别的挂载点
+        # 档位上挂了子组：检查是否还有别的挂载点，且该子分表没有唯一依赖的孙子组
         affected: list[Group] = []
-        blocked = False
         for child in mounted_children:
             if len(child.slots) <= 1:
-                blocked = True
-                break
-            affected.append(child)
-        if blocked:
-            return False, _("该档位下挂有子组，且这是子组最后一个挂载点。\n请先删除该档位下的子组。")
-
-        # 允许：解除挂载（丢弃挂在这些档位的子组挂载点）
-        for child in affected:
-            child.slots = [
-                s for s in child.slots
-                if not (s.parent_slot == slot_index and s.parent_stage == stage_idx)
+                return False, _("该档位下挂有子组，且这是子组最后一个挂载点。\n请先删除该档位下的子组。")
+            removed_indices = [
+                idx for idx, s in enumerate(child.slots)
+                if s.parent_slot == slot_index and s.parent_stage == stage_idx
             ]
-        del slot.stages[stage_idx]
-        # 同一子组挂在更靠后的档位上的 parent_stage 平移
+            for grandchild in child.children:
+                if grandchild.slots and all(gs.parent_slot in removed_indices for gs in grandchild.slots):
+                    return False, _("该档位下的子组「{child}」还挂有下级子组「{gc}」，请先删除下级子组。").format(
+                        child=child.name, gc=grandchild.name
+                    )
+            affected.append(child)
+
+        # 允许：解除挂载（丢弃挂在这些档位的子组挂载点，并维护孙子组 parent_slot）
         for child in affected:
+            removed_indices = [
+                idx for idx, s in enumerate(child.slots)
+                if s.parent_slot == slot_index and s.parent_stage == stage_idx
+            ]
+            for r_idx in reversed(removed_indices):
+                for grandchild in child.children:
+                    grandchild.slots = [gs for gs in grandchild.slots if gs.parent_slot != r_idx]
+                    for gs in grandchild.slots:
+                        if gs.parent_slot > r_idx:
+                            gs.parent_slot -= 1
+                del child.slots[r_idx]
+
+        slot.sync_stage_names()
+        del slot.stages[stage_idx]
+        if stage_idx < len(slot.stage_names):
+            del slot.stage_names[stage_idx]
+        # 全部子组（不仅 affected）挂在更靠后档位上的 parent_stage 统一平移
+        for child in g.children:
             for s in child.slots:
                 if s.parent_slot == slot_index and s.parent_stage > stage_idx:
                     s.parent_stage -= 1
@@ -927,7 +1143,7 @@ class AppState(QObject):
         return True, msg
 
     def move_stage_in_current_slot(self, stage_idx: int, delta: int) -> None:
-        """当前挂载点内移动档位；同步重算子组 parent_stage。"""
+        """当前挂载点内移动档位；同步重算 stage_names 与子组 parent_stage。"""
         g = self.current_group()
         slot = self.current_slot()
         if g is None or slot is None:
@@ -936,8 +1152,11 @@ class AppState(QObject):
         if not (0 <= stage_idx < len(slot.stages) and 0 <= target < len(slot.stages)):
             return
         slot_index = self._slot_index_in(g, slot)
+        slot.sync_stage_names()
         stage = slot.stages.pop(stage_idx)
         slot.stages.insert(target, stage)
+        name = slot.stage_names.pop(stage_idx)
+        slot.stage_names.insert(target, name)
         # 同步挂载状态：被移动档位上的子挂载点 parent_stage 跟着变
         for child in g.children:
             for s in child.slots:
@@ -950,6 +1169,311 @@ class AppState(QObject):
                 elif target <= s.parent_stage < stage_idx and delta < 0:
                     s.parent_stage += 1
         self.groups_changed.emit()
+
+    # ---- 嵌套语义与展示辅助 ----
+    def children_on_stage(
+        self,
+        parent_group: Group,
+        parent_slot_idx: int,
+        parent_stage_idx: int,
+    ) -> list[tuple[Group, int]]:
+        """返回挂载在 (parent_group, parent_slot_idx, parent_stage_idx) 的全部 (子组, 子分表索引)。"""
+        result: list[tuple[Group, int]] = []
+        for child in parent_group.children:
+            for c_slot_idx, c_slot in enumerate(child.slots):
+                if c_slot.parent_slot == parent_slot_idx and c_slot.parent_stage == parent_stage_idx:
+                    result.append((child, c_slot_idx))
+        return result
+
+    def child_controlling_member(
+        self,
+        parent_group: Group,
+        parent_slot_idx: int,
+        parent_stage_idx: int,
+        member: SwitchMember,
+    ) -> Group | None:
+        """返回在指定父档中实际接管了 member（在子组任意档位勾选）的子组；未被接管返回 None。"""
+        target_id = member_identity(member)
+        for child, c_slot_idx in self.children_on_stage(parent_group, parent_slot_idx, parent_stage_idx):
+            c_slot = child.slots[c_slot_idx]
+            for stage in c_slot.stages:
+                for mi in stage:
+                    if 0 <= mi < len(c_slot.members) and member_identity(c_slot.members[mi]) == target_id:
+                        return child
+        return None
+
+    def passthrough_members_for_stage(
+        self,
+        parent_group: Group,
+        parent_slot_idx: int,
+        parent_stage_idx: int,
+    ) -> list[SwitchMember]:
+        """返回指定父档中已勾选但未被该档任何子组接管的「本档常驻（直出）」成员。"""
+        if not (0 <= parent_slot_idx < len(parent_group.slots)):
+            return []
+        p_slot = parent_group.slots[parent_slot_idx]
+        if not (0 <= parent_stage_idx < len(p_slot.stages)):
+            return []
+        taken: set[tuple[str, ...]] = set()
+        for child, c_slot_idx in self.children_on_stage(parent_group, parent_slot_idx, parent_stage_idx):
+            c_slot = child.slots[c_slot_idx]
+            for stage in c_slot.stages:
+                for mi in stage:
+                    if 0 <= mi < len(c_slot.members):
+                        taken.add(member_identity(c_slot.members[mi]))
+        out: list[SwitchMember] = []
+        for mi in p_slot.stages[parent_stage_idx]:
+            if 0 <= mi < len(p_slot.members):
+                m = p_slot.members[mi]
+                if member_identity(m) not in taken:
+                    out.append(m)
+        return out
+
+    def passthrough_members_for_slot(
+        self,
+        group: Group,
+        slot_idx: int,
+    ) -> list[SwitchMember]:
+        """子组视角：返回其对应父档中未被任何子组接管、会自动一起显示的常驻成员。"""
+        parent = self.parent_of(group)
+        if parent is None or not (0 <= slot_idx < len(group.slots)):
+            return []
+        parent_group, _child_idx = parent
+        slot = group.slots[slot_idx]
+        return self.passthrough_members_for_stage(parent_group, slot.parent_slot, slot.parent_stage)
+
+    def sibling_subgroups_for_slot(
+        self,
+        group: Group,
+        slot_idx: int,
+    ) -> list[tuple[Group, int, int]]:
+        """返回与 (group, slot_idx) 挂在同一父档的同级并列子组：[(子组, 分表索引, 成员数)]。"""
+        parent = self.parent_of(group)
+        if parent is None or not (0 <= slot_idx < len(group.slots)):
+            return []
+        parent_group, _child_idx = parent
+        slot = group.slots[slot_idx]
+        siblings: list[tuple[Group, int, int]] = []
+        for child, c_slot_idx in self.children_on_stage(parent_group, slot.parent_slot, slot.parent_stage):
+            if child is group:
+                continue
+            siblings.append((child, c_slot_idx, len(child.slots[c_slot_idx].members)))
+        return siblings
+
+    def member_cross_chain_owner(self, member: SwitchMember) -> Group | None:
+        """若 member 因跨链（被其他根组或同级分支占用）而无法加入当前挂载点，返回占用组。"""
+        group = self.current_group()
+        slot = self.current_slot()
+        if slot is not None and any(same_member(existing, member) for existing in slot.members):
+            return None
+        if self.is_fixed_member(member):
+            return None
+        current_path = self.find_group_path(self._groups, group) if group is not None else None
+        for owner, owner_slot in self.iter_all_slots(self._groups):
+            if not any(same_member(existing, member) for existing in owner_slot.members):
+                continue
+            if group is None:
+                return owner
+            if owner is group and owner_slot is slot:
+                continue
+            owner_path = self.find_group_path(self._groups, owner)
+            if owner_path is None or current_path is None:
+                continue
+            if self._paths_same_chain(owner_path, current_path):
+                continue
+            return owner
+        return None
+
+    def stage_display_label(self, slot: StageSlot, stage_idx: int) -> str:
+        """返回档位显示名：已命名时为 '0 · 穿鞋'，未命名时为本地化 '档 0'。"""
+        name = slot.stage_short_name(stage_idx)
+        if name:
+            return f"{stage_idx} · {name}"
+        return _("档 {n}").format(n=stage_idx)
+
+    def stage_summary_text(self, slot: StageSlot, stage_idx: int) -> str:
+        """返回档位部位简述，例如 '6 部位：穿鞋身体 等' 或 '空档位'。"""
+        if not (0 <= stage_idx < len(slot.stages)):
+            return _("空档位")
+        names: list[str] = []
+        for mi in slot.stages[stage_idx]:
+            if 0 <= mi < len(slot.members):
+                m = slot.members[mi]
+                label = m.name if isinstance(m, SimpleSkipMember) else (m.label or _("<未命名>"))
+                # 去掉尾部 (顶点数) 让摘要更紧凑
+                short = label.rsplit(" (", 1)[0].strip() if " (" in label else label
+                names.append(short or label)
+        if not names:
+            return _("空档位")
+        if len(names) == 1:
+            return _("1 部位：{first}").format(first=names[0])
+        return _("{count} 部位：{first} 等").format(count=len(names), first=names[0])
+
+    def slot_mount_short_label(self, group: Group, slot_idx: int) -> str:
+        """返回子分表的挂载来源简述，例如 '0 · 穿鞋'（若父组有多分表则带上级区分）。"""
+        parent = self.parent_of(group)
+        if parent is None or not (0 <= slot_idx < len(group.slots)):
+            return ""
+        parent_group, _child_idx = parent
+        slot = group.slots[slot_idx]
+        if not (0 <= slot.parent_slot < len(parent_group.slots)):
+            return _("分表 {n}").format(n=slot_idx + 1)
+        p_slot = parent_group.slots[slot.parent_slot]
+        stage_lbl = self.stage_display_label(p_slot, slot.parent_stage)
+        if len(parent_group.slots) > 1:
+            grand_lbl = self.slot_mount_short_label(parent_group, slot.parent_slot)
+            if grand_lbl:
+                return f"{grand_lbl} › {stage_lbl}"
+        return stage_lbl
+
+    def slot_breadcrumb(self, group: Group, slot_idx: int) -> str:
+        """返回根到当前分表的可读面包屑，例如 '鞋 › 0 · 穿鞋 › 腿部'。"""
+        parts: list[str] = [group.name]
+        cur_group = group
+        cur_slot_idx = slot_idx
+        visited: set[int] = set()
+        while id(cur_group) not in visited:
+            visited.add(id(cur_group))
+            parent = self.parent_of(cur_group)
+            if parent is None:
+                break
+            parent_group, _child_idx = parent
+            if not (0 <= cur_slot_idx < len(cur_group.slots)):
+                parts.append(parent_group.name)
+                break
+            cur_slot = cur_group.slots[cur_slot_idx]
+            if 0 <= cur_slot.parent_slot < len(parent_group.slots):
+                p_slot = parent_group.slots[cur_slot.parent_slot]
+                parts.append(self.stage_display_label(p_slot, cur_slot.parent_stage))
+            parts.append(parent_group.name)
+            cur_group = parent_group
+            cur_slot_idx = cur_slot.parent_slot
+        parts.reverse()
+        return " › ".join(parts)
+
+    def slot_condition_expr(self, group: Group, slot_idx: int) -> str:
+        """返回该分表 Key Section 的完整生效 condition 表达式。"""
+        from app.core.ini_writer import slot_path_conditions
+        paths = slot_path_conditions(self._groups)
+        path_cond = paths.get((id(group), slot_idx), "")
+        if path_cond:
+            return f"$active == 1 && {path_cond}"
+        return "$active == 1"
+
+    def original_constant_vars(self) -> set[str]:
+        """返回原 INI 非托管区 [Constants] 中已声明的变量名集合（小写）。"""
+        if self._doc is None:
+            return set()
+        from app.core.ini_writer import (
+            _collect_existing_constant_vars,
+            _find_section_ranges,
+            _strip_iswm_ranges,
+        )
+        cleaned = _strip_iswm_ranges(self._doc.raw_lines)
+        ranges = _find_section_ranges(cleaned)
+        return {v.casefold() for v in _collect_existing_constant_vars(cleaned, ranges)}
+
+    def validate_slot_var(
+        self,
+        group: Group | ColorGroup,
+        slot_idx: int,
+        raw_var: str,
+    ) -> str | None:
+        """校验变量语法、组内/换色组重名、原 [Constants] 冲突和 Key Section 冲突。"""
+        import re
+        from app.core.ini_writer import group_key_section_conflicts
+        cleaned = raw_var.strip()
+        if not cleaned:
+            return _("变量名不能为空。")
+        var_body = cleaned.lstrip("$")
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", var_body):
+            return _("变量名只能包含英文字母、数字和下划线，且不能以数字开头。")
+        full_var = "$" + var_body
+        folded = full_var.casefold()
+        if folded == "$active":
+            return _("变量名不能使用保留变量 $active。")
+        if folded in self.original_constant_vars():
+            return _("变量 {var} 已在原 INI 的 [Constants] 中定义，请换一个变量名。").format(var=full_var)
+        # 检查其他分表或换色组重名
+        for node, s in self.iter_all_slots(self._groups):
+            for idx, own in enumerate(node.slots):
+                if own is s:
+                    s_idx = idx
+                    break
+            else:
+                s_idx = 0
+            if isinstance(group, Group) and node is group and s_idx == slot_idx:
+                continue
+            if s.var.casefold() == folded:
+                return _("变量 {var} 已被「{name}」使用。").format(var=full_var, name=node.name)
+        for cg in self.color_groups():
+            if cg is group:
+                continue
+            if cg.var.casefold() == folded:
+                return _("变量 {var} 已被换色组「{name}」使用。").format(var=full_var, name=cg.name)
+        # 检查 Key Section 冲突（只针对当前分表）
+        doc = self._doc
+        conflicts = group_key_section_conflicts(
+            self._groups,
+            tuple(doc.source_section_names) if doc is not None else (),
+            self.color_groups(),
+        )
+        key_tuple = (id(group), 0 if isinstance(group, ColorGroup) else slot_idx)
+        conflict_sec = conflicts.get(key_tuple)
+        if conflict_sec:
+            return _("将生成重复 Section：[{section}]").format(section=conflict_sec)
+        return None
+
+    def key_conflict_warning(self, group: Group | ColorGroup) -> str | None:
+        """检查当前组的按键是否与其他组（不含合法的父子链同键）或原 INI Key 冲突。"""
+        keys = [
+            " ".join(k.upper().split())
+            for k in (group.key, group.back)
+            if k and k.strip()
+        ]
+        if not keys:
+            return _("按键不能为空。")
+        if len(keys) == 2 and keys[0] == keys[1]:
+            return _("按键与反向按键不能相同。")
+        key_set = set(keys)
+        my_path = self.find_group_path(self._groups, group) if isinstance(group, Group) else None
+        # 检查其他普通组（排除同链父子合法复用同一按键的情况）
+        for other_root in self._groups:
+            stack = [other_root]
+            while stack:
+                other = stack.pop()
+                stack.extend(other.children)
+                if other is group:
+                    continue
+                if my_path is not None:
+                    other_path = self.find_group_path(self._groups, other)
+                    if other_path is not None and self._paths_same_chain(my_path, other_path):
+                        continue
+                other_keys = {
+                    " ".join(k.upper().split())
+                    for k in (other.key, other.back)
+                    if k and k.strip()
+                }
+                overlap = key_set & other_keys
+                if overlap:
+                    return _("按键 {key} 与「{name}」重复。").format(
+                        key=next(iter(overlap)), name=other.name
+                    )
+        # 检查换色组
+        for cg in self.color_groups():
+            if cg is group:
+                continue
+            other_keys = {
+                " ".join(k.upper().split())
+                for k in (cg.key, cg.back)
+                if k and k.strip()
+            }
+            overlap = key_set & other_keys
+            if overlap:
+                return _("按键 {key} 与换色组「{name}」重复。").format(
+                    key=next(iter(overlap)), name=cg.name
+                )
+        return None
 
     # ---- 成员删除与级联 ----
     def delete_member_from_current_slot(self, member_idx: int) -> tuple[bool, str]:

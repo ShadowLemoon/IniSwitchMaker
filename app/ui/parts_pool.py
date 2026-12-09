@@ -1,13 +1,14 @@
-"""左栏：部位池。
+"""左栏：部位池（搜索、状态筛选、子组候选横幅、4 态清晰徽标与双击快速加入）。
 
-按 TextureOverride 节折叠展示所有 DrawCall，并在顶部管理可拖入档位矩阵的简单 IB 跳过项。
-ini 的打开/拖入由主窗口统一接管。
+按 TextureOverride 节折叠展示所有 DrawCall，并在顶部管理可拖入/双击加入档位矩阵的简单 IB 跳过项。
 """
 from __future__ import annotations
 
 from PySide6.QtCore import QMimeData, Qt
 from PySide6.QtGui import QDrag
 from PySide6.QtWidgets import (
+    QButtonGroup,
+    QFrame,
     QHBoxLayout,
     QLayout,
     QListWidgetItem,
@@ -21,13 +22,14 @@ from qfluentwidgets import (
     CaptionLabel,
     FluentIcon,
     InfoBarPosition,
+    LineEdit,
     ListWidget,
     MessageBox,
-    PrimaryPushButton,
     PushButton,
     RoundMenu,
     ScrollArea,
     StrongBodyLabel,
+    TogglePushButton,
     isDarkTheme,
     qconfig,
 )
@@ -40,6 +42,7 @@ from app.models import (
     DrawIndexedMember,
     IniDocument,
     SimpleSkipMember,
+    SwitchMember,
     member_identity,
 )
 from app.ui.info_bar import InfoBar
@@ -63,9 +66,9 @@ class _DrawCallList(ListWidget):
 
     def startDrag(self, _supportedActions) -> None:  # noqa: N802
         item = self.currentItem()
-        if item is None or not (item.flags() & Qt.ItemIsDragEnabled):
+        if item is None or not (item.flags() & Qt.ItemFlag.ItemIsDragEnabled):
             return
-        dc: DrawCall | None = item.data(Qt.UserRole)
+        dc: DrawCall | None = item.data(Qt.ItemDataRole.UserRole)
         if dc is None:
             return
         mime = QMimeData()
@@ -73,7 +76,7 @@ class _DrawCallList(ListWidget):
         mime.setData(DRAWCALL_MIME, payload.encode("utf-8"))
         drag = QDrag(self)
         drag.setMimeData(mime)
-        drag.exec(Qt.CopyAction)
+        drag.exec(Qt.DropAction.CopyAction)
 
 
 class _SimpleSkipList(ListWidget):
@@ -86,11 +89,11 @@ class _SimpleSkipList(ListWidget):
         self.setSizeAdjustPolicy(ListWidget.AdjustToContents)
         self.setVerticalScrollMode(ListWidget.ScrollPerPixel)
 
-    def startDrag(self, _supportedActions) -> None:
+    def startDrag(self, _supportedActions) -> None:  # noqa: N802
         item = self.currentItem()
-        if item is None or not (item.flags() & Qt.ItemIsDragEnabled):
+        if item is None or not (item.flags() & Qt.ItemFlag.ItemIsDragEnabled):
             return
-        member: SimpleSkipMember | None = item.data(Qt.UserRole)
+        member: SimpleSkipMember | None = item.data(Qt.ItemDataRole.UserRole)
         if member is None:
             return
         mime = QMimeData()
@@ -100,11 +103,15 @@ class _SimpleSkipList(ListWidget):
         )
         drag = QDrag(self)
         drag.setMimeData(mime)
-        drag.exec(Qt.CopyAction)
+        drag.exec(Qt.DropAction.CopyAction)
 
 
 class PartsPool(QWidget, RetranslatableMixin):
     """左栏入口。"""
+
+    FILTER_ALL = "all"
+    FILTER_FREE = "free"
+    FILTER_FIXED = "fixed"
 
     def __init__(self, state: AppState, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -115,32 +122,68 @@ class PartsPool(QWidget, RetranslatableMixin):
         self._simple_skip_expanded = True
         self._fold_state_source: str | None = None
         self._sections_container: QWidget | None = None
-        self._filter_active: bool = False
+        self._filter_mode: str = self.FILTER_ALL
         self._build_ui()
         self._state.document_changed.connect(self._on_document_changed)
         self._state.groups_changed.connect(self._refresh_all_states)
         self._state.current_group_changed.connect(lambda _i: self._refresh_all_states())
         self._state.current_slot_changed.connect(lambda _i: self._refresh_all_states())
         qconfig.themeChanged.connect(self._on_theme_changed)
+        self.destroyed.connect(self._disconnect_theme)
         self._bind_i18n()
+        if self._state.document() is not None:
+            self._on_document_changed(self._state.document())
+
+    def _disconnect_theme(self) -> None:
+        try:
+            qconfig.themeChanged.disconnect(self._on_theme_changed)
+        except (RuntimeError, TypeError):
+            pass
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(8, 8, 8, 8)
-        root.setSpacing(8)
+        root.setSpacing(6)
 
         title_bar = QHBoxLayout()
         self.title = StrongBodyLabel("")
         title_bar.addWidget(self.title)
         title_bar.addStretch(1)
-        self.btn_add_skip = PrimaryPushButton(FluentIcon.ADD, "")
+        self.btn_add_skip = PushButton(FluentIcon.ADD, "")
         self.btn_add_skip.setEnabled(False)
         self.btn_add_skip.clicked.connect(self._add_simple_skip)
         title_bar.addWidget(self.btn_add_skip)
         root.addLayout(title_bar)
 
+        # 搜索框
+        self.search_edit = LineEdit()
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.textChanged.connect(lambda _t: self._apply_filters())
+        root.addWidget(self.search_edit)
+
+        # 状态筛选胶囊行（全部 / 未分配 / 常显）
+        filter_bar = QHBoxLayout()
+        filter_bar.setSpacing(4)
+        self._filter_btn_group = QButtonGroup(self)
+        self._filter_btn_group.setExclusive(True)
+        self.btn_filter_all = TogglePushButton("")
+        self.btn_filter_all.setChecked(True)
+        self.btn_filter_all.clicked.connect(lambda: self._set_filter_mode(self.FILTER_ALL))
+        self.btn_filter_free = TogglePushButton("")
+        self.btn_filter_free.clicked.connect(lambda: self._set_filter_mode(self.FILTER_FREE))
+        self.btn_filter_fixed = TogglePushButton("")
+        self.btn_filter_fixed.clicked.connect(lambda: self._set_filter_mode(self.FILTER_FIXED))
+        self._filter_btn_group.addButton(self.btn_filter_all)
+        self._filter_btn_group.addButton(self.btn_filter_free)
+        self._filter_btn_group.addButton(self.btn_filter_fixed)
+        filter_bar.addWidget(self.btn_filter_all, 1)
+        filter_bar.addWidget(self.btn_filter_free, 1)
+        filter_bar.addWidget(self.btn_filter_fixed, 1)
+        root.addLayout(filter_bar)
+
+        # 折叠控制行
         fold_bar = QHBoxLayout()
-        fold_bar.setSpacing(8)
+        fold_bar.setSpacing(6)
         self.btn_collapse_all = PushButton(FluentIcon.UP, "")
         self.btn_collapse_all.setEnabled(False)
         self.btn_collapse_all.clicked.connect(self._collapse_all_sections)
@@ -151,6 +194,28 @@ class PartsPool(QWidget, RetranslatableMixin):
         fold_bar.addWidget(self.btn_expand_all, 1)
         root.addLayout(fold_bar)
 
+        # 子组上下文过滤提示横幅（仅选中子组时显示）
+        self.child_filter_banner = QFrame(self)
+        self.child_filter_banner.setObjectName("childFilterBanner")
+        cfb_layout = QVBoxLayout(self.child_filter_banner)
+        cfb_layout.setContentsMargins(8, 6, 8, 6)
+        cfb_layout.setSpacing(4)
+        cfb_top = QHBoxLayout()
+        cfb_top.setSpacing(6)
+        self.lbl_child_filter_title = CaptionLabel("")
+        self.lbl_child_filter_title.setWordWrap(True)
+        cfb_top.addWidget(self.lbl_child_filter_title, 1)
+        self.btn_back_parent = PushButton("")
+        self.btn_back_parent.clicked.connect(self._on_back_to_parent)
+        cfb_top.addWidget(self.btn_back_parent)
+        cfb_layout.addLayout(cfb_top)
+        self.lbl_child_filter_desc = CaptionLabel("")
+        self.lbl_child_filter_desc.setWordWrap(True)
+        cfb_layout.addWidget(self.lbl_child_filter_desc)
+        self.child_filter_banner.hide()
+        root.addWidget(self.child_filter_banner)
+
+        # 简单跳过 IB 折叠组
         self.simple_skip_header = QToolButton()
         self.simple_skip_header.setVisible(False)
         self.simple_skip_header.setCheckable(True)
@@ -173,11 +238,12 @@ class PartsPool(QWidget, RetranslatableMixin):
         self.simple_skip_list.customContextMenuRequested.connect(
             self._show_simple_skip_context_menu
         )
-        self.simple_skip_list.itemDoubleClicked.connect(self._edit_simple_skip_item)
+        self.simple_skip_list.itemDoubleClicked.connect(self._on_simple_skip_double_clicked)
         root.addWidget(self.simple_skip_list)
 
         self.empty_hint = CaptionLabel("")
-        self.empty_hint.setAlignment(Qt.AlignCenter)
+        self.empty_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_hint.setWordWrap(True)
         root.addWidget(self.empty_hint)
 
         self.scroll = ScrollArea()
@@ -201,13 +267,51 @@ class PartsPool(QWidget, RetranslatableMixin):
         self.scroll.setWidget(self._sections_container)
         root.addWidget(self.scroll, 1)
 
+        self._apply_banner_style()
+
+    def _apply_banner_style(self) -> None:
+        dark = isDarkTheme()
+        bg = "rgba(56, 189, 248, 0.12)" if dark else "rgba(14, 165, 233, 0.09)"
+        bd = "rgba(56, 189, 248, 0.34)" if dark else "rgba(14, 165, 233, 0.28)"
+        self.child_filter_banner.setStyleSheet(
+            f"QFrame#childFilterBanner {{ background: {bg}; border: 1px solid {bd}; border-radius: 6px; }}"
+        )
+
     def retranslate_ui(self) -> None:
         self.title.setText(_("部位池"))
         self.btn_add_skip.setText(_("添加简单跳过 IB"))
+        self.search_edit.setPlaceholderText(_("搜索部位名或 Section…"))
+        self.btn_filter_all.setText(_("全部"))
+        self.btn_filter_free.setText(_("未分配"))
         self.btn_collapse_all.setText(_("全部收起"))
         self.btn_expand_all.setText(_("全部展开"))
-        self._refresh_simple_skip_header()
+        self.btn_back_parent.setText(_("返回父组"))
         self.empty_hint.setText(_("（尚未加载 ini，可拖入或用左上角按钮选择）"))
+        self._refresh_filter_chip_labels()
+        self._refresh_all_states()
+
+    def _set_filter_mode(self, mode: str) -> None:
+        self._filter_mode = mode
+        self.btn_filter_all.setChecked(mode == self.FILTER_ALL)
+        self.btn_filter_free.setChecked(mode == self.FILTER_FREE)
+        self.btn_filter_fixed.setChecked(mode == self.FILTER_FIXED)
+        self._apply_filters()
+
+    def _refresh_filter_chip_labels(self) -> None:
+        fixed_count = len(self._state.fixed_group().members)
+        self.btn_filter_fixed.setText(
+            _("常显 ({n})").format(n=fixed_count) if fixed_count else _("常显")
+        )
+
+    def _on_back_to_parent(self) -> None:
+        g = self._state.current_group()
+        slot = self._state.current_slot()
+        if g is None or slot is None:
+            return
+        parent = self._state.parent_of(g)
+        if parent is None:
+            return
+        self._state.set_current_group_ref(parent[0], slot.parent_slot)
 
     @staticmethod
     def _apply_section_header_style(header: QToolButton) -> None:
@@ -240,8 +344,7 @@ class PartsPool(QWidget, RetranslatableMixin):
             self._apply_section_header_style(header)
 
     @staticmethod
-    def _update_section_list_height(section_list: _DrawCallList) -> None:
-        # 只统计可见行：候选过滤隐藏的行不计入高度，避免留下大段空白。
+    def _update_section_list_height(section_list: ListWidget) -> None:
         visible_rows = [
             row
             for row in range(section_list.count())
@@ -257,25 +360,21 @@ class PartsPool(QWidget, RetranslatableMixin):
     def _refresh_section_list_heights(self) -> None:
         for section_list in self._section_lists.values():
             self._update_section_list_height(section_list)
-
-    def _refresh_simple_skip_header(self) -> None:
-        count = len(self._state.simple_skips())
-        self.simple_skip_header.setText(
-            _("简单跳过 IB · {count}").format(count=count)
-        )
+        if self.simple_skip_list.count():
+            self._update_section_list_height(self.simple_skip_list)
 
     def _refresh_fold_buttons(self) -> None:
-        has_groups = bool(self._section_headers) or self.simple_skip_header.isVisible()
-        self.btn_collapse_all.setEnabled(has_groups)
-        self.btn_expand_all.setEnabled(has_groups)
+        has_visible_headers = any(
+            not header.isHidden() for header in self._section_headers.values()
+        ) or not self.simple_skip_header.isHidden()
+        self.btn_collapse_all.setEnabled(has_visible_headers)
+        self.btn_expand_all.setEnabled(has_visible_headers)
 
     def _set_simple_skip_expanded(self, expanded: bool) -> None:
         self._simple_skip_expanded = expanded
-        has_members = (
-            self._state.document() is not None
-            and bool(self._state.simple_skips())
+        self.simple_skip_list.setVisible(
+            not self.simple_skip_header.isHidden() and expanded
         )
-        self.simple_skip_list.setVisible(has_members and expanded)
         self.simple_skip_header.setArrowType(
             Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
         )
@@ -283,133 +382,181 @@ class PartsPool(QWidget, RetranslatableMixin):
     def _set_section_expanded(self, section_name: str, expanded: bool) -> None:
         self._section_expanded[section_name] = expanded
         section_list = self._section_lists.get(section_name)
-        if section_list is not None:
-            section_list.setVisible(expanded)
         header = self._section_headers.get(section_name)
+        if section_list is not None and header is not None:
+            section_list.setVisible(not header.isHidden() and expanded)
         if header is not None:
             header.setArrowType(
                 Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
             )
+        if self._sections_container is not None:
+            self._sections_layout.activate()
+            self._sections_container.adjustSize()
 
     def _collapse_all_sections(self) -> None:
-        if self.simple_skip_header.isVisible():
+        if not self.simple_skip_header.isHidden():
             self.simple_skip_header.setChecked(False)
         for header in self._section_headers.values():
-            header.setChecked(False)
+            if not header.isHidden():
+                header.setChecked(False)
 
     def _expand_all_sections(self) -> None:
-        if self.simple_skip_header.isVisible():
+        if not self.simple_skip_header.isHidden():
             self.simple_skip_header.setChecked(True)
         for header in self._section_headers.values():
-            header.setChecked(True)
+            if not header.isHidden():
+                header.setChecked(True)
 
     def _on_theme_changed(self, _theme) -> None:
+        self._apply_banner_style()
         self._refresh_section_header_styles()
         self._refresh_section_list_heights()
         self._refresh_all_states()
 
-    def _apply_item_state(
+    # ---- 4 态展示（常显 / 本表 / 跨链锁定 / 可拖入候选） ----
+    def _is_in_current_slot(self, member: SwitchMember) -> bool:
+        slot = self._state.current_slot()
+        if slot is None:
+            return False
+        target = member_identity(member)
+        return any(member_identity(existing) == target for existing in slot.members)
+
+    def _is_child_context(self) -> bool:
+        g = self._state.current_group()
+        return g is not None and self._state.parent_of(g) is not None
+
+    def _apply_member_presentation(
         self,
         item: QListWidgetItem,
-        call: DrawCall,
+        member: SwitchMember,
+        base_label: str,
     ) -> None:
-        disabled_color = Qt.lightGray if isDarkTheme() else Qt.gray
+        disabled_color = Qt.GlobalColor.lightGray if isDarkTheme() else Qt.GlobalColor.gray
+        is_fixed = self._state.is_fixed_member(member)
+        in_current = self._is_in_current_slot(member)
+        cross_owner = self._state.member_cross_chain_owner(member)
+        is_managed = self._state.is_managed_in_current_mount(member)
+        is_candidate = self._state.is_candidate_member(member)
+        in_child = self._is_child_context()
+
+        if is_fixed:
+            item.setText(f"✓ {base_label}  [{_('常显')}]")
+            item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsDragEnabled)
+            item.setForeground(disabled_color)
+            item.setToolTip(_("常显成员：始终输出，无法拖入切换组；右键可移出常显。"))
+        elif in_current:
+            item.setText(f"✓ {base_label}  [{_('本表')}]")
+            item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsDragEnabled)
+            item.setForeground(disabled_color)
+            item.setToolTip(_("已加入当前切换表。"))
+        elif cross_owner is not None or is_managed:
+            owner_name = cross_owner.name if cross_owner is not None else _("其他分组")
+            item.setText(f"✓ {base_label}  [→{owner_name}]")
+            item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsDragEnabled)
+            item.setForeground(disabled_color)
+            item.setToolTip(
+                _("已被「{name}」占用，跨分支不可重复使用。").format(name=owner_name)
+            )
+        elif not is_candidate:
+            item.setText(base_label)
+            item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsDragEnabled)
+            item.setForeground(disabled_color)
+            item.setToolTip(_("该部位不在当前分表的上级已勾选范围内。\n请先在父档勾选后再加入子组。"))
+        else:
+            if in_child:
+                item.setText(f"{base_label}  [{_('父档常驻')}]")
+                item.setToolTip(
+                    _(
+                        "当前在上级档位下自动常驻显示。\n"
+                        "只有当你想在本子组不同档位里单独开关它时，才需要拖入或双击加入右侧表格。"
+                    )
+                )
+            else:
+                item.setText(base_label)
+                item.setToolTip(_("拖入右侧档位矩阵或双击加入当前切换组；右键可加入常显。"))
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsDragEnabled)
+            item.setData(Qt.ItemDataRole.ForegroundRole, None)
+
+    def _apply_item_state(self, item: QListWidgetItem, call: DrawCall) -> None:
         member = DrawIndexedMember(
             section=call.section,
             label=call.label or "",
             raw_args=call.raw_args or "",
         )
-        is_managed = self._state.is_managed_in_current_mount(member)
-        is_candidate = self._state.is_candidate_member(member)
-        lock = "✓ " if is_managed else ""
-        item.setText(f"{lock}{call.label or _('<未命名>')}")
-        if is_managed:
-            item.setFlags(item.flags() & ~Qt.ItemIsDragEnabled)
-            item.setForeground(disabled_color)
-            item.setToolTip("")
-        elif not is_candidate:
-            # 子挂载点下非候选成员：置灰禁拖，提示父档未勾选
-            item.setFlags(item.flags() & ~Qt.ItemIsDragEnabled)
-            item.setForeground(disabled_color)
-            item.setToolTip(_("该部位不在当前挂载点的候选池中。\n请先在父档勾选后再加入子组。"))
-        else:
-            item.setFlags(item.flags() | Qt.ItemIsDragEnabled)
-            item.setData(Qt.ForegroundRole, None)
-            item.setToolTip("")
+        base_label = call.label or _("<未命名>")
+        self._apply_member_presentation(item, member, base_label)
 
     def _apply_simple_skip_state(
         self,
         item: QListWidgetItem,
         member: SimpleSkipMember,
     ) -> None:
-        is_managed = self._state.is_managed_in_current_mount(member)
-        is_candidate = self._state.is_candidate_member(member)
-        lock = "✓ " if is_managed else ""
-        item.setText(f"{lock}{member.name}\nhash = {member.hash}")
-        if is_managed:
-            item.setFlags(item.flags() & ~Qt.ItemIsDragEnabled)
-            item.setForeground(Qt.lightGray if isDarkTheme() else Qt.gray)
-            item.setToolTip("")
-        elif not is_candidate:
-            item.setFlags(item.flags() & ~Qt.ItemIsDragEnabled)
-            item.setForeground(Qt.lightGray if isDarkTheme() else Qt.gray)
-            item.setToolTip(_("该跳过项不在当前挂载点的候选池中。\n请先在父档勾选后再加入子组。"))
-        else:
-            item.setFlags(item.flags() | Qt.ItemIsDragEnabled)
-            item.setData(Qt.ForegroundRole, None)
-            item.setToolTip("")
+        base_label = f"{member.name} · {member.hash}"
+        self._apply_member_presentation(item, member, base_label)
 
     def _refresh_all_states(self) -> None:
+        self._refresh_filter_chip_labels()
         for section_list in self._section_lists.values():
             for row in range(section_list.count()):
                 item = section_list.item(row)
-                call = item.data(Qt.UserRole)
+                call = item.data(Qt.ItemDataRole.UserRole)
                 if call is not None:
                     self._apply_item_state(item, call)
         self._refresh_simple_skips()
-        self._apply_candidate_filter()
+        self._apply_filters()
 
-    def _apply_candidate_filter(self) -> None:
-        """按当前挂载点的候选池过滤左栏普通部位节。
+    def _matches_status_filter(self, member: SwitchMember) -> bool:
+        if self._filter_mode == self.FILTER_FIXED:
+            return self._state.is_fixed_member(member)
+        if self._filter_mode == self.FILTER_FREE:
+            return (
+                not self._state.is_managed_in_current_mount(member)
+                and self._state.is_candidate_member(member)
+            )
+        return True
 
-        根组挂载点显示全部部位；子挂载点只显示对应父档已勾选的成员——
-        非候选行用 setRowHidden 从布局移除（不是置灰），某节无任何候选行时
-        标题与列表一并隐藏。
-
-        用 _filter_active 记录「当前是否处于子组过滤状态」：根组首次显示
-        不做任何 setVisible（避免无谓布局请求）；只有从子组过滤切回根组时才
-        恢复之前被隐藏的节与行。
-        """
+    def _apply_filters(self) -> None:
+        """统一应用子组候选过滤、搜索词过滤与状态胶囊筛选（涵盖普通部位与简单跳过）。"""
         group = self._state.current_group()
         parent = self._state.parent_of(group) if group is not None else None
-        if group is None or parent is None:
-            if not self._filter_active:
-                return
-            # 恢复全部显示（展开状态跟随折叠按钮）
-            self._filter_active = False
-            for section_name, header in self._section_headers.items():
-                header.setVisible(True)
-                section_list = self._section_lists.get(section_name)
-                if section_list is not None:
-                    for row in range(section_list.count()):
-                        if section_list.isRowHidden(row):
-                            section_list.setRowHidden(row, False)
-                    self._update_section_list_height(section_list)
-                    target = self._section_expanded.get(section_name, True)
-                    if section_list.isVisible() != target:
-                        section_list.setVisible(target)
-            return
+        in_child = group is not None and parent is not None
+        query = self.search_edit.text().strip().casefold()
+        any_filter_active = in_child or bool(query) or self._filter_mode != self.FILTER_ALL
 
-        self._filter_active = True
-        candidates = self._state.candidate_members()
-        candidate_ids = {member_identity(m) for m in candidates}
+        candidate_ids: set[tuple[str, ...]] = set()
+        if in_child:
+            candidates = self._state.candidate_members()
+            candidate_ids = {member_identity(m) for m in candidates}
+            parent_group, _child_idx = parent
+            mount_lbl = self._state.slot_mount_short_label(
+                group, self._state.current_slot_index()
+            )
+            self.lbl_child_filter_title.setText(
+                _("仅显示「{parent} › {mount}」已勾选的 {n} 个部位").format(
+                    parent=parent_group.name,
+                    mount=mount_lbl,
+                    n=len(candidates),
+                )
+            )
+            self.lbl_child_filter_desc.setText(
+                _("拖入或双击即可由「{child}」控制；留在这里则自动常驻显示。").format(
+                    child=group.name
+                )
+            )
+            self.child_filter_banner.show()
+        else:
+            self.child_filter_banner.hide()
+
+        # 1. 过滤普通部位节
         for section_name, header in self._section_headers.items():
             section_list = self._section_lists.get(section_name)
-            has_candidate = False
+            total_count = section_list.count() if section_list is not None else 0
+            shown_count = 0
             if section_list is not None:
-                for row in range(section_list.count()):
+                section_matches_query = bool(query) and (query in section_name.casefold())
+                for row in range(total_count):
                     item = section_list.item(row)
-                    call = item.data(Qt.UserRole)
+                    call: DrawCall | None = item.data(Qt.ItemDataRole.UserRole)
                     if call is None:
                         continue
                     member = DrawIndexedMember(
@@ -417,41 +564,127 @@ class PartsPool(QWidget, RetranslatableMixin):
                         label=call.label or "",
                         raw_args=call.raw_args or "",
                     )
-                    is_candidate = member_identity(member) in candidate_ids
-                    section_list.setRowHidden(row, not is_candidate)
-                    if is_candidate:
-                        has_candidate = True
+                    visible = True
+                    if in_child and member_identity(member) not in candidate_ids:
+                        visible = False
+                    if visible and not self._matches_status_filter(member):
+                        visible = False
+                    if visible and query and not section_matches_query:
+                        haystack = f"{call.label or ''} {call.raw_args or ''}".casefold()
+                        if query not in haystack:
+                            visible = False
+                    section_list.setRowHidden(row, not visible)
+                    if visible:
+                        shown_count += 1
                 self._update_section_list_height(section_list)
-            if has_candidate != header.isVisible():
-                header.setVisible(has_candidate)
-            if section_list is None:
-                continue
-            target = has_candidate and self._section_expanded.get(section_name, True)
-            if section_list.isVisible() != target:
-                section_list.setVisible(target)
 
-    def _refresh_simple_skips(self) -> None:
-        self.simple_skip_list.clear()
+            if any_filter_active:
+                header.setText(f"[{section_name}] · {shown_count}/{total_count}")
+            else:
+                header.setText(f"[{section_name}] · {total_count}")
+            header.setToolTip(f"[{section_name}]")
+            has_visible = shown_count > 0
+            if has_visible != (not header.isHidden()):
+                header.setVisible(has_visible)
+            if section_list is not None:
+                target = has_visible and self._section_expanded.get(section_name, True)
+                if (not section_list.isHidden()) != target:
+                    section_list.setVisible(target)
+
+        # 2. 同步过滤简单跳过 IB 组
         has_doc = self._state.document() is not None
-        members = self._state.simple_skips()
-        has_members = has_doc and bool(members)
-        self._refresh_simple_skip_header()
-        self.simple_skip_header.setVisible(has_members)
-        for member in members:
-            item = QListWidgetItem("")
-            item.setData(Qt.UserRole, member)
-            self._apply_simple_skip_state(item, member)
-            self.simple_skip_list.addItem(item)
-        if members:
-            self.simple_skip_list.setMaximumHeight(min(180, 52 * len(members) + 8))
-        self.simple_skip_list.setVisible(has_members and self._simple_skip_expanded)
+        skip_total = self.simple_skip_list.count()
+        skip_shown = 0
+        if has_doc and skip_total > 0:
+            for row in range(skip_total):
+                item = self.simple_skip_list.item(row)
+                member: SimpleSkipMember | None = item.data(Qt.ItemDataRole.UserRole)
+                if member is None:
+                    continue
+                visible = True
+                if in_child and member_identity(member) not in candidate_ids:
+                    visible = False
+                if visible and not self._matches_status_filter(member):
+                    visible = False
+                if visible and query:
+                    haystack = f"{member.section} {member.name} {member.hash}".casefold()
+                    if query not in haystack:
+                        visible = False
+                self.simple_skip_list.setRowHidden(row, not visible)
+                if visible:
+                    skip_shown += 1
+            if skip_shown > 0:
+                self._update_section_list_height(self.simple_skip_list)
+
+        if any_filter_active:
+            self.simple_skip_header.setText(
+                _("简单跳过 IB · {shown}/{total}").format(
+                    shown=skip_shown, total=skip_total
+                )
+            )
+        else:
+            self.simple_skip_header.setText(
+                _("简单跳过 IB · {count}").format(count=skip_total)
+            )
+        show_skip_group = has_doc and skip_shown > 0
+        self.simple_skip_header.setVisible(show_skip_group)
+        self.simple_skip_list.setVisible(show_skip_group and self._simple_skip_expanded)
         self.simple_skip_header.setArrowType(
             Qt.ArrowType.DownArrow
             if self._simple_skip_expanded
             else Qt.ArrowType.RightArrow
         )
-        self._refresh_fold_buttons()
 
+        self._refresh_fold_buttons()
+        if self._sections_container is not None:
+            self._sections_layout.activate()
+            self._sections_container.adjustSize()
+
+    def _refresh_simple_skips(self) -> None:
+        self.simple_skip_list.clear()
+        members = self._state.simple_skips()
+        for member in members:
+            item = QListWidgetItem("")
+            item.setData(Qt.ItemDataRole.UserRole, member)
+            self._apply_simple_skip_state(item, member)
+            self.simple_skip_list.addItem(item)
+
+    # ---- 双击与右键快速加入 ----
+    def _try_add_member_to_current(self, member: SwitchMember) -> None:
+        if self._state.current_group() is None:
+            InfoBar.info(
+                title=_("尚未选择切换组"),
+                content=_("请先在中栏新建或选择一个普通切换组，再双击或拖入部位。"),
+                parent=self.window(),
+                position=InfoBarPosition.TOP,
+                duration=3000,
+            )
+            return
+        self._state.add_member_to_current_group(member)
+
+    def _on_part_double_clicked(self, item: QListWidgetItem) -> None:
+        if not (item.flags() & Qt.ItemFlag.ItemIsDragEnabled):
+            return
+        call: DrawCall | None = item.data(Qt.ItemDataRole.UserRole)
+        if call is None:
+            return
+        member = DrawIndexedMember(
+            section=call.section,
+            label=call.label or "",
+            raw_args=call.raw_args or "",
+        )
+        self._try_add_member_to_current(member)
+
+    def _on_simple_skip_double_clicked(self, item: QListWidgetItem) -> None:
+        member: SimpleSkipMember | None = item.data(Qt.ItemDataRole.UserRole)
+        if member is None:
+            return
+        if item.flags() & Qt.ItemFlag.ItemIsDragEnabled and self._state.current_group() is not None:
+            self._try_add_member_to_current(member)
+        else:
+            self._edit_simple_skip_item(item)
+
+    # ---- 简单跳过增删改 ----
     def _validate_simple_skip(
         self,
         section: str,
@@ -496,8 +729,14 @@ class PartsPool(QWidget, RetranslatableMixin):
             return
         section = self._state.next_simple_skip_section()
         hash_value = ""
+        validator = lambda sec, hv: self._validate_simple_skip(sec, hv)
         while True:
-            dialog = SimpleSkipEditDialog(self.window(), section, hash_value)
+            try:
+                dialog = SimpleSkipEditDialog(
+                    self.window(), section, hash_value, validator=validator
+                )
+            except TypeError:
+                dialog = SimpleSkipEditDialog(self.window(), section, hash_value)
             if not dialog.exec():
                 return
             section, hash_value = dialog.values()
@@ -510,15 +749,21 @@ class PartsPool(QWidget, RetranslatableMixin):
             self._show_validation_error(error)
 
     def _edit_simple_skip_item(self, item: QListWidgetItem) -> None:
-        member: SimpleSkipMember | None = item.data(Qt.UserRole)
+        member: SimpleSkipMember | None = item.data(Qt.ItemDataRole.UserRole)
         if member is None:
             return
         section = member.section
         hash_value = member.hash
+        validator = lambda sec, hv: self._validate_simple_skip(sec, hv, editing=member)
         while True:
-            dialog = SimpleSkipEditDialog(
-                self.window(), section, hash_value, editing=True
-            )
+            try:
+                dialog = SimpleSkipEditDialog(
+                    self.window(), section, hash_value, editing=True, validator=validator
+                )
+            except TypeError:
+                dialog = SimpleSkipEditDialog(
+                    self.window(), section, hash_value, editing=True
+                )
             if not dialog.exec():
                 return
             section, hash_value = dialog.values()
@@ -546,10 +791,18 @@ class PartsPool(QWidget, RetranslatableMixin):
         item = self.simple_skip_list.itemAt(pos)
         if item is None:
             return
-        member: SimpleSkipMember | None = item.data(Qt.UserRole)
+        member: SimpleSkipMember | None = item.data(Qt.ItemDataRole.UserRole)
         if member is None:
             return
         menu = RoundMenu(parent=self.simple_skip_list)
+        can_add = bool(item.flags() & Qt.ItemFlag.ItemIsDragEnabled) and (
+            self._state.current_group() is not None
+        )
+        add_action = Action(FluentIcon.ADD, _("加入当前切换表"))
+        add_action.setEnabled(can_add)
+        add_action.triggered.connect(lambda: self._try_add_member_to_current(member))
+        menu.addAction(add_action)
+
         is_fixed = self._state.is_fixed_member(member)
         owner = self._state.member_owner(member)
         pin_icon = FluentIcon.UNPIN if is_fixed else FluentIcon.PIN
@@ -573,7 +826,7 @@ class PartsPool(QWidget, RetranslatableMixin):
         item = section_list.itemAt(pos)
         if item is None:
             return
-        call: DrawCall | None = item.data(Qt.UserRole)
+        call: DrawCall | None = item.data(Qt.ItemDataRole.UserRole)
         if call is None:
             return
         member = DrawIndexedMember(
@@ -581,9 +834,17 @@ class PartsPool(QWidget, RetranslatableMixin):
             label=call.label or "",
             raw_args=call.raw_args or "",
         )
+        menu = RoundMenu(parent=section_list)
+        can_add = bool(item.flags() & Qt.ItemFlag.ItemIsDragEnabled) and (
+            self._state.current_group() is not None
+        )
+        add_action = Action(FluentIcon.ADD, _("加入当前切换表"))
+        add_action.setEnabled(can_add)
+        add_action.triggered.connect(lambda: self._try_add_member_to_current(member))
+        menu.addAction(add_action)
+
         is_fixed = self._state.is_fixed_member(member)
         owner = self._state.member_owner(member)
-        menu = RoundMenu(parent=section_list)
         icon = FluentIcon.UNPIN if is_fixed else FluentIcon.PIN
         action_text = _("移出常显") if is_fixed else _("加入常显")
         action = Action(icon, action_text)
@@ -598,7 +859,11 @@ class PartsPool(QWidget, RetranslatableMixin):
             self._section_expanded.clear()
             self._simple_skip_expanded = True
             self.simple_skip_header.setChecked(True)
-            self._filter_active = False
+            self.search_edit.clear()
+            self._filter_mode = self.FILTER_ALL
+            self.btn_filter_all.setChecked(True)
+            self.btn_filter_free.setChecked(False)
+            self.btn_filter_fixed.setChecked(False)
         self._fold_state_source = source_key
 
         self._section_lists.clear()
@@ -611,9 +876,11 @@ class PartsPool(QWidget, RetranslatableMixin):
                 widget.deleteLater()
 
         self.btn_add_skip.setEnabled(doc is not None)
+        self._refresh_filter_chip_labels()
         self._refresh_simple_skips()
         if doc is None:
             self.empty_hint.setVisible(True)
+            self._apply_filters()
             return
         self.empty_hint.setVisible(False)
         self._section_expanded = {
@@ -630,9 +897,10 @@ class PartsPool(QWidget, RetranslatableMixin):
                     list_widget, pos
                 )
             )
+            section_list.itemDoubleClicked.connect(self._on_part_double_clicked)
             for call in calls:
                 item = QListWidgetItem("")
-                item.setData(Qt.UserRole, call)
+                item.setData(Qt.ItemDataRole.UserRole, call)
                 self._apply_item_state(item, call)
                 section_list.addItem(item)
             self._update_section_list_height(section_list)
@@ -640,6 +908,7 @@ class PartsPool(QWidget, RetranslatableMixin):
             expanded = self._section_expanded[section_name]
             header = QToolButton()
             header.setText(f"[{section_name}] · {len(calls)}")
+            header.setToolTip(f"[{section_name}]")
             header.setCheckable(True)
             header.setChecked(expanded)
             header.setArrowType(
@@ -664,7 +933,5 @@ class PartsPool(QWidget, RetranslatableMixin):
             insert_at += 1
             self._section_lists[section_name] = section_list
             self._section_headers[section_name] = header
-        self._refresh_fold_buttons()
-        # 同路径文档刷新（如保存后重新解析）会重建所有行；当前仍选中子组时，
-        # 必须把候选池过滤重放到新控件，不能只保留 _filter_active 标志。
-        self._apply_candidate_filter()
+
+        self._apply_filters()
