@@ -489,7 +489,7 @@ class TextureUiTests(unittest.TestCase):
         self.page.color_matrix._add_stage()
         self.state.set_texture_resource(identity, 1, "ResourceRed")
         self.assertIn(identity, self.state.texture_project().source_records)
-        with patch("app.core.project._PROJECT_ROOT_DEFAULT", Path(self.tmp.name)), patch("app.core.rollback._ROLLBACK_ROOT_DEFAULT", Path(self.tmp.name) / "rollbacks", create=True):
+        with patch("app.core.project._PROJECT_ROOT_DEFAULT", Path(self.tmp.name)), patch("app.core.rollback._PROJECT_ROOT_DEFAULT", Path(self.tmp.name)):
             with patch("app.ui.editor_page.create_rollback_point") as rollback:
                 rollback.return_value.ini_path = Path("rollback.ini")
                 self.page._on_save()

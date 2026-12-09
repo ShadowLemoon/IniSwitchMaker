@@ -4,15 +4,20 @@ from __future__ import annotations
 import sys
 
 from PySide6.QtWidgets import QApplication
+from qfluentwidgets import setTheme
 
-from app.i18n.core import SYSTEM_LOCALE_KEY, i18n
+from app.core.config import load_app_config
+from app.i18n.core import i18n
 from app.ui.main_window import MainWindow
+from app.ui.settings_page import theme_from_key
 
 
 def main() -> int:
     app = QApplication(sys.argv)
-    # 启动时按系统 locale 装载翻译（无 .mo 时回退到原文）
-    i18n.install(SYSTEM_LOCALE_KEY)
+    cfg = load_app_config()
+    # 启动时按持久化配置装载翻译与主题（无 .mo 时回退到原文）
+    i18n.install(cfg.locale)
+    setTheme(theme_from_key(cfg.theme), save=False)
 
     win = MainWindow()
     win.show()

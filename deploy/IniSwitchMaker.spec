@@ -1,12 +1,23 @@
 # -*- mode: python ; coding: utf-8 -*-
+from pathlib import Path
+
+_REPO_ROOT = Path(SPECPATH).resolve().parent
+_LOCALES_ROOT = _REPO_ROOT / 'locales'
+_LOCALE_DATAS = [
+    (
+        str(mo_path),
+        str(Path('locales') / mo_path.relative_to(_LOCALES_ROOT).parent),
+    )
+    for mo_path in sorted(_LOCALES_ROOT.glob('*/LC_MESSAGES/*.mo'))
+]
 
 
 a = Analysis(
     ['../main.py'],
     pathex=[],
     binaries=[],
-    datas=[],
-    hiddenimports=[],
+    datas=_LOCALE_DATAS,
+    hiddenimports=['PIL.DdsImagePlugin'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

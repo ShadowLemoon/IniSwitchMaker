@@ -13,9 +13,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from app.core.config import default_data_root
+
 FORMAT_VERSION = 1
 MAX_ROLLBACK_POINTS = 30
-_PROJECT_ROOT_DEFAULT = Path("projects/ini-switch-maker").resolve()
+_PROJECT_ROOT_DEFAULT = default_data_root()
 
 
 class RollbackError(RuntimeError):
