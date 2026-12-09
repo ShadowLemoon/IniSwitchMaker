@@ -19,7 +19,7 @@
   - 注释名字相同但顶点数变化时，逐项列出新顶点数候选，由用户选择迁移或移除；
   - 未选择、名字变化、标签无法解析、section 改名/移动或候选歧义时移除成员。
 - 组成员被移除后，每个挂载点（slot）的 `stages` 各自过滤被删索引并重排剩余索引；`FixedGroup.members` 中的普通成员使用相同迁移规则，简单跳过成员原样保留。
-- 迁移递归应用到整棵切换组树：每个节点、每个挂载点独立重排；子组的 `parent_slot` / `parent_stage` / `var` 保持不变。
+- 迁移递归应用到整棵切换组树：每个节点、每个挂载点独立重排；子组的 `parent_slot` / `parent_stage` / `var` 以及可选 `stage_names` 保持不变（`stage_names` 按迁移后的档位数对齐）。
 - 新 ini 多出的部位不自动加入旧组。
 - 顶点数映射弹窗关闭时，本次打开终止；加载流程不得覆盖原旧工程文件。
 - 迁移完成后才以新 `parts_fingerprint` 和新成员引用保存工程。
@@ -102,7 +102,7 @@
 
 ## 6. 嵌套切换组
 
-- 切换组以树组织：`Group` 持有 `name` / `key` / `back` / `slots` / `children`；`StageSlot`（挂载点）持有 `parent_slot` / `parent_stage` / `var` / `members` / `stages`。
+- 切换组以树组织：`Group` 持有 `name` / `key` / `back` / `slots` / `children`；`StageSlot`（挂载点）持有 `parent_slot` / `parent_stage` / `var` / `members` / `stages` 及可选 `stage_names`（纯界面显示名，不影响 INI 写回）。
 - 根组恒有且仅有一个挂载点；子组每挂一个父档就有一个挂载点。子组通过自己的 `slots[].parent_slot/parent_stage` 记录挂载位置，父组不反向记录。
 - 同一父挂载档允许并列多个子组；各子分支只能使用该父档尚未被其他分支占用的成员。空档位或已无剩余可用成员的档位不能新建子组；同一子组不能在同一父档挂两次。
 - 档位数是挂载点级属性：各挂载点可不同。`Group` 上不存在 `stage_count` 概念。
@@ -114,11 +114,14 @@
   - 删除挂有子组的父组本体 → 禁止。
   - 父档位重排 → 同步更新受影响子组的 `parent_stage`。
   - 删除父组成员 → 级联删除同一成员在子挂载点中的引用并提示影响范围。
-- 工程 JSON：保存时统一递归写出 `slots` / `children`；旧格式（顶层 `var` / `members` / `stages`）仍可加载为单挂载点。非法 `parent_slot`（越界、重复挂载）在加载时丢弃。
+- 工程 JSON：保存时统一递归写出 `slots` / `children`；保持 `FORMAT_VERSION = 2`。`stage_names` 仅在至少存在一个非空档位名时写入，全空时省略；旧工程缺少 `stage_names` 或字段异常时回退为空列表并按 `stages` 长度对齐。旧格式（顶层 `var` / `members` / `stages`）仍可加载为单挂载点。非法 `parent_slot`（越界、重复挂载）在加载时丢弃。
+- 数据根目录与打包路径：工程、回滚点、模组合并记录及 `config.json` 统一由 `app/core/config.py` 的 `default_data_root()` 解析；源码运行时锚定仓库根目录，PyInstaller 打包（`sys.frozen`）时锚定可执行文件同级目录（不依赖 CWD，也不写入临时 `sys._MEIPASS`）。
 
 ## 7. TextureOverride 回写策略
 
+- 解析器仅从 `[TextureOverride*]` 节收集可切换 `drawindexed`（大小写不敏感匹配前缀），不把无法由 writer 重建的 `[CommandList*]` / `[CustomShader*]` 中的 `drawindexed` 暴露为可切换部位，避免用户建组后保存静默丢失。
 - 只重建被切换组或常显成员涉及的 `TextureOverride` 节。
+- 连续重复保存具备字节级幂等性：移除旧 `ISWM HEADER` / `SIMPLE SKIP` / `SECTION` / `TEXTURE RESOURCES` 时同步回收工具写入的分隔空行，且目标激活节的 `$active = 1` 固定落在 `ISWM BEGIN SECTION` 之前，重复写回不产生空行漂移。
 - 节内原有非 `drawindexed` 逻辑必须保留，包括 `hash`、`match_first_index`、`ib`、`if DRAW_TYPE`、Resource 绑定等。
 - 原始 `drawindexed` 行和紧贴它上一行、符合解析器 `; 名字 (数字)` 格式的部位注释会从原位置移除；仅以右括号结尾的其他说明注释不删除。
 - 节尾只有注释与空行的区域中，带连续 `---` / `===` / `___` / `***` 的分段标题不归前一个节接管。托管区插在完整标题块之前，多行注释、连续空分段与原有空行保持在一起；普通 collection 标题不据此搬动。标题之后仍有实际命令时保留在节内，不提前截断。
@@ -138,9 +141,10 @@
 
 - 原外部 if 块内的 `drawindexed` 被 ISWM 接管后，可能留下空条件块。
 - 保存时会保守清理只剩 `if/elif/else/endif/空行` 的空 if 块。
-- 对简单同变量 switch 链，例如 `if $switch1 == 0 / elif $switch1 == 1 / ...`，会删除空分支；如果第一个保留分支原本是 `elif`，会提升成 `if`。
+- 对简单同变量 switch 链（同时兼容 `elif` 与 `else if` 写法），例如 `if $switch1 == 0 / else if $switch1 == 1 / ...`，会删除空分支；如果第一个保留分支原本是 `elif` / `else if`，会提升成 `if`。
 - 遇到 `else`、复杂条件、嵌套 if 时不做分支级改写，避免改变用户逻辑。
 - `if DRAW_TYPE` 等包含实际命令的原逻辑保留。
+- 解析器的 `if $var` 切换警告同样兼容 `else if`，并限定在 `[TextureOverride*]` 节内且排除 `ISWM` 托管区间内部行，避免已由本工具托管的 INI 重开或 `[CommandListCreditInfo]` 等工具块产生误报警告。
 
 ## 9. 已追踪与未追踪文件提示
 
@@ -170,7 +174,7 @@
 ### 识别、只读与去重
 
 - 支持 `hash + this`、`Resource\ZZMI\<槽>`、`Resource\GIMI\<槽>`、`ps-tN`；可识别注释候选，接管并保存才启用，解除接管恢复原注释。
-- 只将已识别图片 Resource 引用纳入贴图；Buffer、StructuredBuffer、stride 资源及 ib/vb 不当作贴图槽。资源名引用忽略大小写并规范到实际声明名。
+- 只将已识别图片 Resource 引用纳入贴图；Buffer、StructuredBuffer、stride 资源及 ib/vb 不当作贴图槽。资源名识别兼容非 ASCII 字符及常见标点（如 `☆`、`·`、`'` 等），忽略大小写并规范到实际声明名，同时排除空白、注释分号、节括号与 `copy` / `unless_null` 修饰符。
 - 相同 hash 合为一个逻辑槽，保留全部来源与默认候选。默认冲突由用户选择，绝不静默取第一项。不同 hash 共用资源仍是不同槽，不合并部件、IB、Blend、Position。
 - 只有纯 hash/this、无匹配限定和其他命令的来源允许物理合并为一套覆盖；含额外命令的 hash 来源只读。
 - 同槽多次赋值（包括 null、copy 等非 Resource 右值）或条件赋值均按外部逻辑只读。Phoenix/face 的手写换色可查看，不能宣称自动导入已有档位。
@@ -194,11 +198,13 @@
 
 - `app/core/ini_parser.py`：解析 section、drawindexed、变量、KeyBinding、切换逻辑警告、parts_fingerprint。
 - `app/core/ini_writer.py`：ISWM HEADER/SECTION 删除与重建、挂载点路径条件、直出成员、变量冲突检查、空 if 清理、完整文件回写。
-- `app/core/preview.py`：嵌套挂载点预览片段（与 writer 同语义）。
-- `app/core/project.py`：工程文件保存/恢复、parts_fingerprint 匹配、`slots`/`children` 递归读写、旧格式兼容、运行时 `FixedGroup` 与 JSON `fixed_members` 兼容。
-- `app/core/migrator.py`：自动迁移候选、顶点数变化项、成员移除和挂载点档位索引重排（递归）。
+- `app/core/preview.py`：嵌套挂载点预览片段、换色组预览片段与人类可读的 `生效组合` 摘要（与 writer 同语义）。
+- `app/core/project.py`：工程文件保存/恢复、parts_fingerprint 匹配、`slots`/`children` 及可选 `stage_names` 递归读写、旧格式兼容、运行时 `FixedGroup` 与 JSON `fixed_members` 兼容。
+- `app/core/migrator.py`：自动迁移候选、顶点数变化项、成员移除、挂载点档位索引重排与 `stage_names` 保留（递归）。
 - `app/core/rollback.py`：保存前/恢复前回滚点创建、列表枚举和原子恢复。
-- `app/core/game_template.py`：各游戏 `$active = 1` 目标节规则。
+- `app/core/config.py`：打包安全数据根目录 `default_data_root()` 与 `config.json`（语言/主题）原子读写。
+- `app/core/mod_merger.py`：目录模组合并、受管清单恢复与旧 master/namespace 安全迁移。
+- `app/core/game_template.py`：各游戏 `$active = 1` 目标节规则与自动识别。
 - `app/ui/migration_dialog.py`：顶点数变化成员的逐项映射弹窗。
 - `app/ui/parts_pool.py`：常显右键菜单、候选池过滤、managed/fixed 置灰与禁拖。
 - `app/ui/state.py`：当前挂载点、候选池、跨链互斥、联动规则。
