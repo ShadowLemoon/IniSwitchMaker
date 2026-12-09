@@ -94,6 +94,30 @@ class StageSlot:
     stages: list[list[int]] = field(default_factory=list)
     """本挂载点档位矩阵。stages[档位N] = members 中索引的列表。档 0 通常为空。"""
 
+    stage_names: list[str] = field(default_factory=list)
+    """可选的档位显示名称（纯 UI/工程元数据，不影响 INI 输出）。"""
+
+    def sync_stage_names(self) -> None:
+        """使 stage_names 长度与 stages 保持一致。"""
+        n = len(self.stages)
+        if len(self.stage_names) < n:
+            self.stage_names.extend("" for _ in range(n - len(self.stage_names)))
+        elif len(self.stage_names) > n:
+            del self.stage_names[n:]
+
+    def stage_short_name(self, idx: int) -> str:
+        """返回第 idx 档的自定义名称（去首尾空白），未命名时返回空串。"""
+        if 0 <= idx < len(self.stage_names):
+            return self.stage_names[idx].strip()
+        return ""
+
+    def stage_label(self, idx: int, *, fallback_prefix: str = "档") -> str:
+        """返回第 idx 档的可读标签：有自定义名时为 '0 · 穿鞋'，否则为 '档 0'。"""
+        name = self.stage_short_name(idx)
+        if name:
+            return f"{idx} · {name}"
+        return f"{fallback_prefix} {idx}"
+
 
 @dataclass
 class Group:

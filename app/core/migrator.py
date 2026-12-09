@@ -243,15 +243,17 @@ def _migrate_group(
             [old_to_new[index] for index in stage if index in old_to_new]
             for stage in slot.stages
         ]
-        migrated_slots.append(
-            StageSlot(
-                parent_slot=slot.parent_slot,
-                parent_stage=slot.parent_stage,
-                var=slot.var,
-                members=migrated_members,
-                stages=migrated_stages,
-            )
+        migrated_slot = StageSlot(
+            parent_slot=slot.parent_slot,
+            parent_stage=slot.parent_stage,
+            var=slot.var,
+            members=migrated_members,
+            stages=migrated_stages,
+            stage_names=list(slot.stage_names),
         )
+        if migrated_slot.stage_names:
+            migrated_slot.sync_stage_names()
+        migrated_slots.append(migrated_slot)
 
     migrated_children: list[Group] = []
     for child in group.children:

@@ -44,10 +44,10 @@ _GLOBAL_VAR_RE = re.compile(
 )
 # drawindexed = a, b, c
 _DRAWINDEXED_RE = re.compile(r"^\s*drawindexed\s*=\s*(.+?)\s*$", re.IGNORECASE)
-# 流控关键字
-_CONTROL_RE = re.compile(r"^\s*(if|elif|else|endif)\b", re.IGNORECASE)
-# if/elif 条件里包含 $var → 真"切换逻辑"
-_IF_USER_VAR_RE = re.compile(r"^\s*(?:if|elif)\b.*\$\w+", re.IGNORECASE)
+# 流控关键字（支持 elif 与 3DMigoto 常见的 else if）
+_CONTROL_RE = re.compile(r"^\s*(?:if|elif|else\s+if|else|endif)\b", re.IGNORECASE)
+# if/elif/else if 条件里包含 $var → 真"切换逻辑"
+_IF_USER_VAR_RE = re.compile(r"^\s*(?:if|elif|else\s+if)\b.*\$\w+", re.IGNORECASE)
 
 
 def _read_text(path: Path) -> tuple[str, str, str, str]:
@@ -104,7 +104,11 @@ def parse_ini(path: str | Path) -> IniDocument:
     # 仅在 [Key*] 块内部聚合一个 KeyBinding
     current_kb: KeyBinding | None = None
     in_iswm_range = False
+    in_iswm_section_range = False
     skip_iswm_range = False
+    has_external_key_binding = False
+    has_external_switch_if = False
+    iswm_dedup_sections: set[str] = set()
 
     def _flush_kb() -> None:
         nonlocal current_kb
@@ -117,6 +121,7 @@ def parse_ini(path: str | Path) -> IniDocument:
 
         if line.startswith("; ISWM BEGIN"):
             in_iswm_range = True
+            in_iswm_section_range = line.startswith("; ISWM BEGIN SECTION")
             skip_iswm_range = "SIMPLE SKIP" in line
             if skip_iswm_range:
                 _flush_kb()
@@ -126,6 +131,7 @@ def parse_ini(path: str | Path) -> IniDocument:
             continue
         if line.startswith("; ISWM END"):
             in_iswm_range = False
+            in_iswm_section_range = False
             skip_iswm_range = False
             pending_label = None
             continue
@@ -152,10 +158,12 @@ def parse_ini(path: str | Path) -> IniDocument:
             elif current_kind == "present":
                 doc.has_present = True
             elif current_kind == "key":
-                if not any("Key 节" in w for w in doc.warnings):
-                    doc.warnings.append(
-                        f"line {lineno}: 检测到 [{current_section}]，文件可能已含 Key 节切换逻辑"
-                    )
+                if not in_iswm_range:
+                    has_external_key_binding = True
+                    if not any("Key 节" in w for w in doc.warnings):
+                        doc.warnings.append(
+                            f"line {lineno}: 检测到 [{current_section}]，文件可能已含 Key 节切换逻辑"
+                        )
                 current_kb = KeyBinding(
                     section=current_section,
                     condition=None,
@@ -174,15 +182,21 @@ def parse_ini(path: str | Path) -> IniDocument:
             pending_label = mlabel.group(1).strip() if mlabel else None
             continue
 
-        # if/elif/else/endif：仅 $var 切换块时警告
+        # if/elif/else if/else/endif：仅 TextureOverride 内的外部 $var 切换块触发警告；
+        # ISWM 托管 SECTION 内的切换块只标记该节需去重，不误报"文件已被手改"；
+        # 非 TextureOverride（如 [CommandListCreditInfo] 的 $creditinfo）不误报。
         if _CONTROL_RE.match(raw):
-            if _IF_USER_VAR_RE.match(raw) and not any(
-                "用户切换条件块" in w for w in doc.warnings
-            ):
-                doc.warnings.append(
-                    f"line {lineno}: 检测到 if $var 用户切换条件块，文件可能已被手改；"
-                    f"按 (section, raw_args) 自动去重以避免重复部位"
-                )
+            if _IF_USER_VAR_RE.match(raw) and current_kind == "override":
+                if in_iswm_range:
+                    if in_iswm_section_range and current_section is not None:
+                        iswm_dedup_sections.add(current_section)
+                else:
+                    has_external_switch_if = True
+                    if not any("用户切换条件块" in w for w in doc.warnings):
+                        doc.warnings.append(
+                            f"line {lineno}: 检测到 if $var 用户切换条件块，文件可能已被手改；"
+                            f"按 (section, raw_args) 自动去重以避免重复部位"
+                        )
             continue
 
         # global [persist] $var [= ...]   通常出现在 [Constants] 内，但宽容收集
@@ -231,9 +245,10 @@ def parse_ini(path: str | Path) -> IniDocument:
                 pending_label = None
                 continue
 
-        # drawindexed = ...
+        # drawindexed = ...（仅收录 writer 可重建的 [TextureOverride*] 节，
+        # 避免把 [CommandList*]/[CustomShader*] 等不可回写节暴露为可选部位导致静默丢配置）
         mdraw = _DRAWINDEXED_RE.match(raw)
-        if mdraw and current_section is not None:
+        if mdraw and current_section is not None and current_kind == "override":
             args = mdraw.group(1)
             dc = DrawCall(
                 section=current_section,
@@ -265,26 +280,26 @@ def parse_ini(path: str | Path) -> IniDocument:
     # 移除没有 drawindexed 的空节键
     doc.sections = {k: v for k, v in doc.sections.items() if v}
 
-    # 触发 "用户切换条件块" 时按 (section, raw_args) 去重
-    if any("用户切换条件块" in w for w in doc.warnings):
-        for sec, calls in doc.sections.items():
-            seen_args: set[str] = set()
-            deduped: list[DrawCall] = []
-            for c in calls:
-                if c.raw_args in seen_args:
-                    continue
-                seen_args.add(c.raw_args)
-                deduped.append(c)
-            for new_idx, c in enumerate(deduped):
-                c.index_in_section = new_idx
-                c.fixed = new_idx == 0
-            doc.sections[sec] = deduped
+    # 触发外部 "用户切换条件块"（全部节）或 ISWM 托管 SECTION 内条件块（仅该节）时，按 (section, raw_args) 去重
+    dedup_targets = set(doc.sections.keys()) if has_external_switch_if else iswm_dedup_sections
+    for sec in dedup_targets:
+        calls = doc.sections.get(sec)
+        if not calls:
+            continue
+        seen_args: set[str] = set()
+        deduped: list[DrawCall] = []
+        for c in calls:
+            if c.raw_args in seen_args:
+                continue
+            seen_args.add(c.raw_args)
+            deduped.append(c)
+        for new_idx, c in enumerate(deduped):
+            c.index_in_section = new_idx
+            c.fixed = new_idx == 0
+        doc.sections[sec] = deduped
 
-    # has_user_switch_block：检测到用户切换块（[KeyXxx] 或 if $var）就置 True
-    doc.has_user_switch_block = (
-        bool(doc.key_bindings)
-        or any("用户切换条件块" in w for w in doc.warnings)
-    )
+    # has_user_switch_block：仅检测到外部用户切换块（非 ISWM 的 [KeyXxx] 或 TextureOverride 内 if $var）才置 True
+    doc.has_user_switch_block = has_external_key_binding or has_external_switch_if
 
     # parts_fingerprint：业务指纹，基于部位列表
     doc.parts_fingerprint = _compute_parts_fingerprint(doc)

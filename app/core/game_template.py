@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import re
 from enum import Enum
 
 
@@ -37,15 +38,48 @@ _NAMESPACE_MAP = {
     "HI2MI": GameKind.HI3P2,
 }
 
+_GI_BLEND_VB1_RE = re.compile(r"^\s*vb1\s*=\s*.*blend", re.IGNORECASE)
+
 
 def detect_game(raw_lines: list[str]) -> GameKind:
-    """从 ini 内容猜测游戏类型。猜不到返回 UNKNOWN。"""
+    """从 ini 内容猜测游戏类型。猜不到返回 UNKNOWN。
+
+    两阶段判定：
+    1. 强信号：显式资源/变量/命令列表命名空间（SRMI/GIMI/ZZMI/HIMI/HI2MI）。
+    2. 兜底信号（仅在无显式命名空间时使用，均为高纯度游戏特征）：
+       - ORFix（CommandList\\global\\ORFix\\）或 vb1 = ...Blend → GI
+       - RabbitFX 命名空间或 CommandListSkinTexture → ZZZ
+    """
+    # 1. 强信号：显式命名空间（忽略大小写）
     for line in raw_lines:
+        stripped = line.lstrip()
+        if stripped.startswith(";"):
+            continue
+        low = stripped.lower()
         for ns, kind in _NAMESPACE_MAP.items():
-            # 既找 Resource\NS\ 也找 $\NS\
-            if f"Resource\\{ns}\\" in line or f"$\\{ns}\\" in line:
+            ns_low = ns.lower()
+            if (
+                f"resource\\{ns_low}\\" in low
+                or f"$\\{ns_low}\\" in low
+                or f"commandlist\\{ns_low}\\" in low
+            ):
                 return kind
-    return GameKind.UNKNOWN
+
+    # 2. 高纯度生态/管线特征兜底
+    fallback: GameKind | None = None
+    for line in raw_lines:
+        stripped = line.lstrip()
+        if stripped.startswith(";"):
+            continue
+        low = stripped.lower()
+        if "commandlist\\global\\orfix\\" in low:
+            return GameKind.GI
+        if "resource\\rabbitfx\\" in low or "$\\rabbitfx\\" in low or "commandlistskintexture" in low:
+            return GameKind.ZZZ
+        if fallback is None and _GI_BLEND_VB1_RE.match(stripped):
+            fallback = GameKind.GI
+
+    return fallback or GameKind.UNKNOWN
 
 
 def _section_has_blend_resource(raw_lines: list[str], start: int, end: int) -> bool:

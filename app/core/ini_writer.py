@@ -161,8 +161,13 @@ def _collect_generated(
         _collect_generated(child, generated)
 
 
+def _is_divider_comment(line: str) -> bool:
+    text = line.strip()
+    return text.startswith(";") and bool(re.search(r"-{3,}|={3,}|_{3,}|\*{3,}", text))
+
+
 def _strip_iswm_ranges(raw_lines: list[str]) -> list[str]:
-    """删除上次由本工具生成的 ISWM 标记区间。
+    """删除上次由本工具生成的 ISWM 标记区间及其合成的单个分隔空行。
 
     区间格式：
         ; ISWM BEGIN <name>
@@ -171,10 +176,26 @@ def _strip_iswm_ranges(raw_lines: list[str]) -> list[str]:
     """
     out: list[str] = []
     skipping = False
+    strip_trailing_blank = False
     for line in raw_lines:
         s = line.strip()
+        if not skipping and strip_trailing_blank:
+            strip_trailing_blank = False
+            if not s:
+                continue
         if s.startswith(ISWM_BEGIN):
+            if (
+                s.startswith(f"{ISWM_BEGIN} SECTION")
+                and out
+                and not out[-1].strip()
+                and (len(out) < 2 or not _is_divider_comment(out[-2]))
+            ):
+                out.pop()
             skipping = True
+            strip_trailing_blank = (
+                s.startswith(f"{ISWM_BEGIN} HEADER")
+                or s.startswith(f"{ISWM_BEGIN} SIMPLE SKIP")
+            )
             continue
         if skipping:
             if s.startswith(ISWM_END):
@@ -258,10 +279,10 @@ def _drop_empty_if_blocks(lines: list[str]) -> list[str]:
     - 有 else 或复杂条件时不做分支级改写，避免改变用户逻辑。
     """
     def is_if_start(line: str) -> bool:
-        return line.strip().lower().startswith("if ")
+        return bool(re.match(r"^\s*if\s+", line, re.IGNORECASE))
 
     def is_elif(line: str) -> bool:
-        return line.strip().lower().startswith("elif ")
+        return bool(re.match(r"^\s*(?:elif|else\s+if)\s+", line, re.IGNORECASE))
 
     def is_else(line: str) -> bool:
         return line.strip().lower() == "else"
@@ -270,17 +291,27 @@ def _drop_empty_if_blocks(lines: list[str]) -> list[str]:
         return line.strip().lower() == "endif"
 
     def is_branch_marker(line: str) -> bool:
-        s = line.strip().lower()
-        return s == "" or s.startswith("if ") or s.startswith("elif ") or s == "else" or s == "endif"
+        s = line.strip()
+        return s == "" or is_if_start(line) or is_elif(line) or is_else(line) or is_if_end(line)
 
     def simple_switch_condition(line: str) -> tuple[str, str] | None:
-        m = re.match(r"\s*(?:if|elif)\s+(\$[A-Za-z_][A-Za-z0-9_]*)\s*==\s*(\S+)\s*$", line)
+        m = re.match(
+            r"^\s*(?:if|elif|else\s+if)\s+(\$[A-Za-z_][A-Za-z0-9_]*)\s*==\s*(\S+)\s*$",
+            line,
+            re.IGNORECASE,
+        )
         if not m:
             return None
         return m.group(1), m.group(2)
 
     def promote_elif_to_if(line: str) -> str:
-        return re.sub(r"^(\s*)elif\s+", r"\1if ", line, count=1)
+        return re.sub(
+            r"^(\s*)(?:elif|else\s+if)\s+",
+            r"\1if ",
+            line,
+            count=1,
+            flags=re.IGNORECASE,
+        )
 
     def prune_empty_branches(block: list[str]) -> tuple[list[str], bool]:
         # 不处理嵌套 if，避免误改复杂用户逻辑。
@@ -506,6 +537,7 @@ def _build_textureoverride_section(
     section_calls: list,  # list[DrawCall]
     groups: list[Group],
     path_conds: dict[tuple[int, int], str],
+    extra_preamble_lines: list[str] | tuple[str, ...] = (),
 ) -> list[str]:
     """重建一个被接管的 [TextureOverride*] 节。
 
@@ -549,6 +581,8 @@ def _build_textureoverride_section(
     # 下次保存会先删除这段，避免变量名/Key/分组残留。
     while out and not out[-1].strip():
         out.pop()
+    if extra_preamble_lines:
+        out.extend(extra_preamble_lines)
     out.append("")
     out.append(f"; ISWM BEGIN SECTION {section_name}")
 
@@ -1145,7 +1179,7 @@ def render_full_ini(
 
     # 4. TextureOverride 节
     # 按游戏模板决定 $active = 1 写在哪个节末尾
-    texture_sections = [(name, s, e) for name, s, e in ranges if name.startswith("TextureOverride")]
+    texture_sections = [(name, s, e) for name, s, e in ranges if name.lower().startswith("textureoverride")]
     actual_game = detect_game(raw_lines) if game == GameKind.AUTO else game
     target_section = active_target_section(actual_game, raw_lines, texture_sections)
     if doc.texture_slots:
@@ -1167,31 +1201,42 @@ def render_full_ini(
         if header_anchor is not None and not header_inserted and header_anchor <= s:
             append_header()
 
-        if name.startswith("TextureOverride"):
+        if name.lower().startswith("textureoverride"):
             is_active_target = name == target_section
             content_end = _find_section_content_end(raw_lines, s, e, allow_active=is_active_target)
             if name in managed_by_section:
+                active_preamble: list[str] = []
+                if is_active_target:
+                    trailing_active_lines = [
+                        line for line in raw_lines[content_end:e]
+                        if ACTIVE_ASSIGNMENT_RE.fullmatch(line)
+                    ]
+                    has_active_set = any(
+                        ACTIVE_ASSIGNMENT_RE.fullmatch(line) for line in raw_lines[s + 1:content_end]
+                    )
+                    if trailing_active_lines or not has_active_set:
+                        active_preamble = trailing_active_lines or ["$active = 1"]
                 block = _build_textureoverride_section(
                     name, raw_lines, s, content_end,
                     doc.sections.get(name, []),
                     groups,
                     path_conds,
+                    extra_preamble_lines=active_preamble,
                 )
             else:
                 block = raw_lines[s:content_end]
-
-            # 写在本节内容末尾，不插到后续分段标题和对应 Section 之间。
-            # 旧版本误放在分段标题后的 active 赋值也移回标题前。
-            if is_active_target:
-                trailing_active_lines = [
-                    line for line in raw_lines[content_end:e]
-                    if ACTIVE_ASSIGNMENT_RE.fullmatch(line)
-                ]
-                has_active_set = any(ACTIVE_ASSIGNMENT_RE.fullmatch(line) for line in block)
-                if trailing_active_lines or not has_active_set:
-                    while block and block[-1].strip() == "":
-                        block.pop()
-                    block.extend(trailing_active_lines or ["$active = 1"])
+                # 写在本节内容末尾，不插到后续分段标题和对应 Section 之间。
+                # 旧版本误放在分段标题后的 active 赋值也移回标题前。
+                if is_active_target:
+                    trailing_active_lines = [
+                        line for line in raw_lines[content_end:e]
+                        if ACTIVE_ASSIGNMENT_RE.fullmatch(line)
+                    ]
+                    has_active_set = any(ACTIVE_ASSIGNMENT_RE.fullmatch(line) for line in block)
+                    if trailing_active_lines or not has_active_set:
+                        while block and block[-1].strip() == "":
+                            block.pop()
+                        block.extend(trailing_active_lines or ["$active = 1"])
 
             if content_end < e:
                 new_lines.extend(block)
@@ -1230,7 +1275,7 @@ def _collect_managed_slots(
             member.section
             for member in slot.members
             if isinstance(member, DrawIndexedMember)
-            and member.section.startswith("TextureOverride")
+            and member.section.lower().startswith("textureoverride")
         }
         for section in sections:
             managed_by_section.setdefault(section, []).append((group, slot))

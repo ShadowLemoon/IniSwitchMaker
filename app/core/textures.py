@@ -10,7 +10,10 @@ from pathlib import PureWindowsPath
 from app.models.texture import ColorGroup, TextureResource, TextureSlot, TextureSource
 
 SECTION = re.compile(r"^\s*\[([^\]]+)\]\s*$")
-ASSIGN = re.compile(r"^\s*(;\s*)?(this|Resource\\(?:ZZMI|GIMI)\\[\w]+|ps-t\d+)\s*=\s*(ref\s+)?(Resource[\w.\\-]+)\s*(?:;.*)?$", re.I)
+ASSIGN = re.compile(
+    r"^\s*(;\s*)?(this|Resource\\(?:ZZMI|GIMI)\\[\w]+|ps-t\d+)\s*=\s*(ref\s+)?(Resource[^\s;\[\]=]+)\s*(?:;.*)?$",
+    re.I,
+)
 IMAGE_EXTENSIONS = {".dds", ".png", ".jpg", ".jpeg", ".bmp", ".tga", ".webp", ".tif", ".tiff"}
 SOURCE_MARKER = "; ISWM TEXTURE SOURCE "
 BEGIN = "; ISWM BEGIN TEXTURE "
@@ -35,6 +38,8 @@ def restore_texture_sources(lines: list[str]) -> list[str]:
             identity, _, digest = text[len(BEGIN):].rpartition(" ")
             if not identity or not re.fullmatch(r"[0-9a-f]{64}", digest):
                 raise ValueError("贴图托管区校验记录缺失")
+            if identity == "RESOURCES" and out and out[-1] == "":
+                out.pop()
             body = []
             skipping = True
         elif text.startswith(END):
@@ -187,7 +192,7 @@ def validate_registration(name: str, path: str, occupied: set[str]) -> tuple[str
     name, path = name.strip(), path.strip()
     if not name.lower().startswith("resource"):
         name = "Resource" + name
-    if not re.fullmatch(r"Resource[\w.\-]+", name, re.I):
+    if not re.fullmatch(r"Resource[^\s;\[\]=]+", name, re.I):
         raise ValueError("资源名须为 Resource 加名称，不能包含节边界、空白或换行")
     if name.casefold() in {item.casefold() for item in occupied}:
         raise ValueError("资源名与已有节重名")
@@ -257,7 +262,7 @@ def protect_external_resources(raw_lines: list[str], registered: list[TextureRes
     registered_by_name = {r.name.casefold(): r for r in registered}
     forced = set()
     for resource in old_resources:
-        if re.search(r"(?<![\w.\\-])" + re.escape(resource.name) + r"(?![\w.\\-])", statements, re.I):
+        if re.search(r"(?<![^\s;=\[\],])" + re.escape(resource.name) + r"(?![^\s;=\[\],])", statements, re.I):
             current = registered_by_name.get(resource.name.casefold())
             if current is None or current.path != resource.path:
                 raise ValueError("工具资源已有外部引用，不能更名、改路径或撤销声明：" + resource.name)

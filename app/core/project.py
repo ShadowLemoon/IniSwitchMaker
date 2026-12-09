@@ -18,6 +18,7 @@ import json
 import os
 from pathlib import Path
 
+from app.core.config import default_data_root
 from app.models import (
     DrawIndexedMember,
     FixedGroup,
@@ -30,7 +31,7 @@ from app.models import (
 FORMAT_VERSION = 2
 
 
-_PROJECT_ROOT_DEFAULT = Path("projects/ini-switch-maker").resolve()
+_PROJECT_ROOT_DEFAULT = default_data_root()
 
 
 def _project_root() -> Path:
@@ -84,14 +85,24 @@ def _group_to_dict(g: Group) -> dict:
     }
 
 
-def _slot_to_dict(slot) -> dict:
-    return {
+def _slot_to_dict(slot: StageSlot) -> dict:
+    data = {
         "parent_slot": slot.parent_slot,
         "parent_stage": slot.parent_stage,
         "var": slot.var,
         "stages": list(slot.stages),
         "members": [_member_to_dict(m) for m in slot.members],
     }
+    if any(isinstance(name, str) and name.strip() for name in slot.stage_names):
+        names = [
+            name.strip() if isinstance(name, str) else ""
+            for name in slot.stage_names[: len(slot.stages)]
+        ]
+        if len(names) < len(slot.stages):
+            names.extend("" for _ in range(len(slot.stages) - len(names)))
+        if any(names):
+            data["stage_names"] = names
+    return data
 
 
 def _dict_to_member(data: dict) -> SwitchMember | None:
@@ -132,13 +143,24 @@ def _dict_to_slot(d: dict) -> StageSlot | None:
         parent_stage = int(d.get("parent_stage", 0))
     except (TypeError, ValueError):
         parent_slot, parent_stage = 0, 0
-    return StageSlot(
+    raw_stage_names = d.get("stage_names")
+    stage_names: list[str] = []
+    if isinstance(raw_stage_names, list):
+        stage_names = [
+            item.strip() if isinstance(item, str) else ""
+            for item in raw_stage_names
+        ]
+    slot = StageSlot(
         parent_slot=max(parent_slot, 0),
         parent_stage=max(parent_stage, 0),
         var=d.get("var", ""),
         members=members,
         stages=[list(stage) for stage in d.get("stages", [])],
+        stage_names=stage_names,
     )
+    if stage_names:
+        slot.sync_stage_names()
+    return slot
 
 
 def _dict_to_group(d: dict, parent_slot_count: int = 0) -> Group | None:
