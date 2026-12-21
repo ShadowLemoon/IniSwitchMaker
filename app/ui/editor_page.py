@@ -41,6 +41,7 @@ from app.core.migrator import (
 )
 from app.core.project import (
     find_relocation_candidates,
+    load_part_bundles,
     load_project,
     load_texture_project,
     relocate_project,
@@ -175,6 +176,7 @@ class EditorPage(QWidget, RetranslatableMixin):
                 fixed_group=self._state.fixed_group(),
                 simple_skips=self._state.simple_skips(),
                 texture_project=self._state.texture_project(),
+                part_bundles=self._state.part_bundles(),
             )
         except OSError:
             pass
@@ -279,25 +281,37 @@ class EditorPage(QWidget, RetranslatableMixin):
         welcome_outer.addStretch(1)
         self.content_stack.addWidget(self.welcome_page)
 
-        # 三栏
-        splitter = QSplitter(Qt.Horizontal)
-        splitter.setChildrenCollapsible(False)
-        splitter.setHandleWidth(6)
-        splitter.setStyleSheet("QSplitter::handle { background: transparent; }")
+        # 三栏（显式锁定各栏最小宽度与水平 Ignored 策略，防止切组/切分表时子控件撑动分界线）
+        self.splitter = QSplitter(Qt.Horizontal)
+        self.splitter.setChildrenCollapsible(False)
+        self.splitter.setHandleWidth(6)
+        self.splitter.setStyleSheet("QSplitter::handle { background: transparent; }")
 
         self.parts_pool = PartsPool(self._state)
         self.texture_pool = TexturePool(self._state)
         self.texture_pool.refresh_requested.connect(self._refresh_texture_sources)
         self.pool_stack = QStackedWidget()
+        self.pool_stack.setMinimumWidth(240)
+        self.pool_stack.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding
+        )
         self.pool_stack.addWidget(self.parts_pool)
         self.pool_stack.addWidget(self.texture_pool)
-        splitter.addWidget(self.pool_stack)
+        self.splitter.addWidget(self.pool_stack)
 
         self.group_list = GroupList(self._state)
-        splitter.addWidget(self.group_list)
+        self.group_list.setMinimumWidth(220)
+        self.group_list.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding
+        )
+        self.splitter.addWidget(self.group_list)
 
-        right_container = QWidget()
-        right_layout = QVBoxLayout(right_container)
+        self.right_container = QWidget()
+        self.right_container.setMinimumWidth(420)
+        self.right_container.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding
+        )
+        right_layout = QVBoxLayout(self.right_container)
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(0)
 
@@ -311,11 +325,17 @@ class EditorPage(QWidget, RetranslatableMixin):
         self.stage_matrix = StageMatrix(self._state)
         self.color_matrix = ColorMatrix(self._state)
         self.matrix_stack = QStackedWidget()
+        self.matrix_stack.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding
+        )
         self.matrix_stack.addWidget(self.stage_matrix)
         self.matrix_stack.addWidget(self.color_matrix)
         self._state.current_group_changed.connect(self._switch_group_type)
 
         self.preview_slot = QWidget()
+        self.preview_slot.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding
+        )
         self.preview_slot_layout = QVBoxLayout(self.preview_slot)
         self.preview_slot_layout.setContentsMargins(0, 0, 0, 0)
         self.preview_slot_layout.setSpacing(0)
@@ -326,6 +346,10 @@ class EditorPage(QWidget, RetranslatableMixin):
         docked_layout.setContentsMargins(10, 4, 10, 4)
         docked_layout.setSpacing(8)
         self.lbl_preview_docked = CaptionLabel("")
+        self.lbl_preview_docked.setMinimumWidth(0)
+        self.lbl_preview_docked.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
         docked_layout.addWidget(self.lbl_preview_docked, 1)
         self.btn_show_preview_win = PushButton(FluentIcon.VIEW, "")
         self.btn_show_preview_win.clicked.connect(self.show_preview_window)
@@ -347,10 +371,10 @@ class EditorPage(QWidget, RetranslatableMixin):
         self.right_splitter.setSizes([560, 180])
         right_layout.addWidget(self.right_splitter, 1)
 
-        splitter.addWidget(right_container)
+        self.splitter.addWidget(self.right_container)
 
-        splitter.setSizes([340, 320, 700])
-        self.content_stack.addWidget(splitter)
+        self.splitter.setSizes([340, 320, 700])
+        self.content_stack.addWidget(self.splitter)
         root.addWidget(self.content_stack, 1)
         self._apply_welcome_style()
 
@@ -545,20 +569,38 @@ class EditorPage(QWidget, RetranslatableMixin):
             return
         if not MessageBox(_("重新读取来源"), _("读取磁盘最新 INI，不写回文件。保留换色配置；来源变化的槽须移出重加确认，失效槽须修复或移出。普通部位变化将执行迁移。"), self.window()).exec():
             return
-        migration = self._run_migration(refreshed, self._state.groups(), self._state.fixed_group(), cancel_text=_("取消刷新"))
+        migration = self._run_migration(
+            refreshed,
+            self._state.groups(),
+            self._state.fixed_group(),
+            part_bundles=self._state.part_bundles(),
+            color_groups=self._state.color_groups(),
+            cancel_text=_("取消刷新"),
+        )
         if migration is None:
             return
         project = self._state.texture_project()
         color = self._state.current_color_group()
+        color_idx = (
+            self._state.color_groups().index(color)
+            if color is not None and color in self._state.color_groups()
+            else -1
+        )
+        project.color_groups = migration.color_groups
         group_path = self._group_index_path(self._state.groups(), self._state.current_group())
         slot_index = self._state.current_slot_index()
         self._loading = True
         try:
             self._state.replace_document(refreshed)
-            self._state.restore_project_configuration(migration.groups, migration.fixed_group, self._state.simple_skips())
+            self._state.restore_project_configuration(
+                migration.groups,
+                migration.fixed_group,
+                self._state.simple_skips(),
+                part_bundles=migration.part_bundles,
+            )
             self._state.restore_textures(project)
-            if color is not None:
-                self._state.select_color_group(color)
+            if 0 <= color_idx < len(migration.color_groups):
+                self._state.select_color_group(migration.color_groups[color_idx])
             else:
                 group = self._group_at_index_path(migration.groups, group_path)
                 if group is None:
@@ -708,10 +750,18 @@ class EditorPage(QWidget, RetranslatableMixin):
         groups,
         fixed_group,
         *,
+        part_bundles=None,
+        color_groups=None,
         cancel_text: str,
     ):
         """运行与打开工程相同的迁移选择流程；取消时返回 None。"""
-        preparation = prepare_migration(doc, groups, fixed_group)
+        preparation = prepare_migration(
+            doc,
+            groups,
+            fixed_group,
+            part_bundles=part_bundles,
+            color_groups=color_groups,
+        )
         resolved = dict(preparation.resolved)
         if preparation.changes:
             mapping_dialog = MigrationMappingDialog(
@@ -727,7 +777,13 @@ class EditorPage(QWidget, RetranslatableMixin):
             for old_key, target in mapping_dialog.choices().items():
                 if target is not None:
                     resolved[old_key] = target
-        return apply_migration(groups, fixed_group, resolved)
+        return apply_migration(
+            groups,
+            fixed_group,
+            resolved,
+            part_bundles=part_bundles,
+            color_groups=color_groups,
+        )
 
     def _on_save(self) -> None:
         doc = self._state.document()
@@ -755,15 +811,25 @@ class EditorPage(QWidget, RetranslatableMixin):
         )
         current_slot_index = self._state.current_slot_index()
         current_color_group = self._state.current_color_group()
+        current_color_index = (
+            self._state.color_groups().index(current_color_group)
+            if current_color_group is not None
+            and current_color_group in self._state.color_groups()
+            else -1
+        )
         texture_project = self._state.texture_project()
         groups_for_save = self._state.groups()
         fixed_group_for_save = self._state.fixed_group()
         simple_skips_for_save = list(self._state.simple_skips())
+        part_bundles_for_save = self._state.part_bundles()
+        color_groups_for_save = list(self._state.color_groups())
         if disk_doc.source_sha256 != doc.source_sha256:
             migration = self._run_migration(
                 disk_doc,
                 groups_for_save,
                 fixed_group_for_save,
+                part_bundles=part_bundles_for_save,
+                color_groups=color_groups_for_save,
                 cancel_text=_("取消保存"),
             )
             if migration is None:
@@ -772,6 +838,9 @@ class EditorPage(QWidget, RetranslatableMixin):
             doc = disk_doc
             groups_for_save = migration.groups
             fixed_group_for_save = migration.fixed_group
+            part_bundles_for_save = migration.part_bundles
+            color_groups_for_save = migration.color_groups
+            texture_project.color_groups = migration.color_groups
             migration_summary = (
                 migration.kept_count,
                 migration.removed_count,
@@ -784,9 +853,10 @@ class EditorPage(QWidget, RetranslatableMixin):
                 self._state.game(),
                 simple_skips=simple_skips_for_save,
                 fixed_group=fixed_group_for_save,
-                color_groups=self._state.color_groups(),
+                color_groups=color_groups_for_save,
                 texture_resources=texture_project.resources,
                 texture_sources=texture_project.source_records,
+                part_bundles=part_bundles_for_save,
             )
         except Exception as e:  # noqa: BLE001
             InfoBar.error(
@@ -862,14 +932,17 @@ class EditorPage(QWidget, RetranslatableMixin):
                     migration.groups,
                     migration.fixed_group,
                     simple_skips_for_save,
+                    part_bundles=migration.part_bundles,
                 )
                 self._state.restore_textures(texture_project)
                 restored_group = self._group_at_index_path(
                     migration.groups,
                     current_group_path,
                 )
-                if current_color_group is not None:
-                    self._state.select_color_group(current_color_group)
+                if 0 <= current_color_index < len(migration.color_groups):
+                    self._state.select_color_group(
+                        migration.color_groups[current_color_index]
+                    )
                 elif restored_group is None:
                     self._state.set_current_group(-1)
                 else:
@@ -965,6 +1038,17 @@ class EditorPage(QWidget, RetranslatableMixin):
             InfoBar.error(title=_("贴图工程读取失败"), content=str(exc), parent=self, duration=6000)
             return False
         self._offer_follow_moved_project(doc)
+        try:
+            saved_bundles = load_part_bundles(doc.path)
+        except Exception as exc:
+            InfoBar.error(
+                title=_("工程读取失败"),
+                content=str(exc),
+                parent=self,
+                position=InfoBarPosition.TOP,
+                duration=6000,
+            )
+            return False
         proj = load_project(doc.path)
         project_matches = (
             proj is not None
@@ -974,6 +1058,7 @@ class EditorPage(QWidget, RetranslatableMixin):
         restored_groups = None
         restored_fixed_group = None
         restored_simple_skips = None
+        restored_bundles = None
         restored_game = None
         migration_summary = None
 
@@ -990,17 +1075,22 @@ class EditorPage(QWidget, RetranslatableMixin):
             if project_matches:
                 restored_groups = saved_groups
                 restored_fixed_group = saved_fixed_group
+                restored_bundles = saved_bundles
             else:
                 migration = self._run_migration(
                     doc,
                     saved_groups,
                     saved_fixed_group,
+                    part_bundles=saved_bundles,
+                    color_groups=texture_project.color_groups,
                     cancel_text=_("取消打开"),
                 )
                 if migration is None:
                     return False
                 restored_groups = migration.groups
                 restored_fixed_group = migration.fixed_group
+                restored_bundles = migration.part_bundles
+                texture_project.color_groups = migration.color_groups
                 migration_summary = (
                     migration.kept_count,
                     migration.removed_count,
@@ -1044,6 +1134,7 @@ class EditorPage(QWidget, RetranslatableMixin):
                 restored_groups,
                 restored_fixed_group,
                 restored_simple_skips,
+                part_bundles=restored_bundles,
             )
             try:
                 gk = GameKind(restored_game)
@@ -1054,9 +1145,12 @@ class EditorPage(QWidget, RetranslatableMixin):
                 self._sync_game_combo(gk)
 
         self._state.restore_textures(texture_project)
-        roots = self._state.root_groups()
-        if roots and roots[0] in self._state.color_groups():
-            self._state.select_color_group(roots[0])
+        non_fixed_roots = [
+            g for g in self._state.root_groups()
+            if not (isinstance(g, Group) and g.is_default_fixed)
+        ]
+        if non_fixed_roots and non_fixed_roots[0] in self._state.color_groups():
+            self._state.select_color_group(non_fixed_roots[0])
 
         # 5. 已有工程（包括本次已迁移）不重复弹解析警告。
         if doc.warnings and proj is None:

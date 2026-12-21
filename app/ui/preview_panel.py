@@ -37,7 +37,7 @@ class _IniPreviewHighlighter(QSyntaxHighlighter):
     _RE_COMMENT = re.compile(r";.*$")
     _RE_KEYWORD = re.compile(r"\b(?:if|elif|else\s+if|else|endif|global|persist|post)\b", re.I)
     _RE_VAR = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*")
-    _RE_SUMMARY_HEAD = re.compile(r"^(?:【[^】]+】|路径：|切换组：|换色组：|按键：|生效条件：|同级并列子组：|全局常显：)")
+    _RE_SUMMARY_HEAD = re.compile(r"^(?:【[^】]+】|路径：|切换组：|换色组：|触发模式：|按键：|生效条件：|生效前提[^：]*：|同级并列子组：|全局常显：)")
 
     def __init__(self, document) -> None:
         super().__init__(document)
@@ -227,6 +227,8 @@ class PreviewPanel(QWidget, RetranslatableMixin):
                     self._state.document(),
                     color,
                     registered_resources=self._state.registered_resources(),
+                    root_groups=self._state.groups(),
+                    part_bundles=self._state.part_bundles(),
                 )
             )
             return
@@ -242,6 +244,7 @@ class PreviewPanel(QWidget, RetranslatableMixin):
                 slot_idx=self._state.current_slot_index(),
                 fixed_group=self._state.fixed_group(),
                 root_groups=self._state.groups(),
+                part_bundles=self._state.part_bundles(),
             )
         )
 
@@ -253,6 +256,8 @@ class PreviewPanel(QWidget, RetranslatableMixin):
                     self._state.document(),
                     color,
                     registered_resources=self._state.registered_resources(),
+                    root_groups=self._state.groups(),
+                    part_bundles=self._state.part_bundles(),
                 )
             )
             return
@@ -262,7 +267,15 @@ class PreviewPanel(QWidget, RetranslatableMixin):
             self.edit.setPlainText(_("; 尚未选择切换组"))
             return
         path_cond = self._slot_path_condition(g, slot)
-        self.edit.setPlainText(render_slot_at_path(g, slot, path_cond))
+        self.edit.setPlainText(
+            render_slot_at_path(
+                g,
+                slot,
+                path_cond,
+                part_bundles=self._state.part_bundles(),
+                root_groups=self._state.groups(),
+            )
+        )
 
     def _slot_path_condition(self, group, slot) -> str:
         """从根到 (group, slot) 的路径条件（不含 $active）。"""
@@ -292,5 +305,6 @@ class PreviewPanel(QWidget, RetranslatableMixin):
                 color_groups=self._state.color_groups(),
                 texture_resources=self._state.registered_resources(),
                 texture_sources=self._state.texture_sources(),
+                part_bundles=self._state.part_bundles(),
             )
         )

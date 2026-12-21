@@ -5,7 +5,7 @@ import hashlib
 
 from PySide6.QtCore import QMimeData, Qt, Signal
 from PySide6.QtGui import QColor, QDrag
-from PySide6.QtWidgets import QHBoxLayout, QTreeWidgetItem, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QTreeWidgetItem, QVBoxLayout, QWidget
 from qfluentwidgets import (
     Action,
     CaptionLabel,
@@ -132,31 +132,42 @@ class TexturePool(QWidget, RetranslatableMixin):
         root.addWidget(self.title)
 
         action_bar = QHBoxLayout()
-        action_bar.setSpacing(8)
+        action_bar.setSpacing(6)
         self.btn_manage = PushButton(FluentIcon.PHOTO, "")
+        self.btn_manage.setMinimumWidth(0)
+        self.btn_manage.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.btn_manage.clicked.connect(self._manage_resources)
         action_bar.addWidget(self.btn_manage, 1)
         self.btn_refresh = PushButton(FluentIcon.SYNC, "")
+        self.btn_refresh.setMinimumWidth(0)
+        self.btn_refresh.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.btn_refresh.clicked.connect(self._on_refresh_clicked)
         action_bar.addWidget(self.btn_refresh, 1)
         root.addLayout(action_bar)
 
         self.search = SearchLineEdit()
+        self.search.setMinimumWidth(0)
         self.search.textChanged.connect(self._refresh)
         root.addWidget(self.search)
 
         fold_bar = QHBoxLayout()
-        fold_bar.setSpacing(8)
+        fold_bar.setSpacing(6)
         self.btn_collapse_all = PushButton(FluentIcon.UP, "")
+        self.btn_collapse_all.setMinimumWidth(0)
+        self.btn_collapse_all.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.btn_collapse_all.clicked.connect(self.tree_collapse_all)
         fold_bar.addWidget(self.btn_collapse_all, 1)
         self.btn_expand_all = PushButton(FluentIcon.DOWN, "")
+        self.btn_expand_all.setMinimumWidth(0)
+        self.btn_expand_all.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.btn_expand_all.clicked.connect(self.tree_expand_all)
         fold_bar.addWidget(self.btn_expand_all, 1)
         root.addLayout(fold_bar)
 
         self.hint = CaptionLabel("")
         self.hint.setWordWrap(True)
+        self.hint.setMinimumWidth(0)
+        self.hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         root.addWidget(self.hint)
 
         self.tree = _TextureTree()

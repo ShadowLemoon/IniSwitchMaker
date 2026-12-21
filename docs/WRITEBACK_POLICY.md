@@ -31,15 +31,16 @@
 - 迁移结果先作为本次写回的临时配置使用；只有完整生成、回滚点创建、原子写入和重新解析都成功后，才更新内存状态与工程文件。
 - 生成、回滚点或写入失败时，不应用临时迁移结果，也不覆盖旧工程配置。
 
-## 2. 常显成员
+## 2. 统一组模型、内置常显组与生效前提
 
-- 内存中由独立的 `FixedGroup` 聚合对象表示“常显成员”；它不是普通切换组，也不对应真实 INI Section。
-- 工程 JSON 为兼容继续使用 `fixed_members` 键，加载后包装为 `FixedGroup`。
-- 常显成员通过 PartsPool 右键 Fluent 菜单加入/移出。
-- 常显成员在 UI 中置灰、显示 `✓`、禁止拖入切换组。
-- 常显成员不在中栏作为一个真实分组显示。
-- 回写时，`FixedGroup` 中的普通成员按 `drawindexed` 平铺输出；常显简单跳过成员表示始终不跳过，因此不生成对应的 `handling = skip` Section。
-- 常显成员与整棵切换组树互斥：一个成员不能同时属于常显和任意切换组挂载点。
+- 部件组通过 `enable_switch`（启用按键切换）与 `enable_condition`（启用生效前提）两个正交开关统一表达：普通切换组、带前提切换组、纯条件联动组、无切换固定组。
+- 每个工程始终保留一个置顶且不可删除的内置「常显」组（`is_default_fixed=True`、`enable_switch=False`、`enable_condition=False`），矩阵为单列「显示」勾选：
+  - 普通部件与打包件加入时默认勾选（常显平铺输出）；取消勾选即常隐不输出。
+  - 简单跳过 IB 加入时默认不勾选（输出无条件 `handling = skip`，实现“始终跳过”）；勾选则始终显示不生成 skip 块。
+- 常显成员仍可通过 PartsPool 右键菜单一键加入/移出内置常显组，并在左栏置灰显示 `✓`、禁止拖入其他组；旧工程的 `fixed_members` 与 `link_groups` 加载时无损转换为内置常显组与无切换有前提组。
+- 开启 `enable_condition` 后，由 `app/core/condition_solver.py` 沿 DAG 递归求解触发源的真实显示条件并进行布尔化简；存在循环依赖或失效依赖时阻止保存。
+  - 有切换 + 有前提：`[Key*]` 的 `condition` 与部件显示条件均叠加前提门控。
+  - 无切换 + 有前提：不生成 `[Key*]` 与变量，直接用前提条件控制勾选成员显示或跳过。
 - 切换组中的简单跳过成员沿用矩阵“勾选即显示”的语义：只在未勾选该成员的档位生成条件式 `handling = skip`；所有档位均勾选时不生成对应 Section。简单跳过成员在同一条祖先链上的多个挂载点可以重复出现，跨链禁止。
 
 ## 3. ISWM 托管区边界
@@ -165,7 +166,7 @@
 
 ### 独立模型与工程兼容
 
-- `TextureSlot` 是贴图替换入口；`TextureResource` 是图片声明；`ColorGroup` 单独保存组名、key/back、变量、槽身份和资源档位。它们不进入普通 `SwitchMember`、`StageSlot` 或常显模型，也不读取普通部件档变量。
+- `TextureSlot` 是贴图替换入口；`TextureResource` 是图片声明；`ColorGroup` 单独保存组名、key/back、变量、槽身份、资源档位以及可选生效前提（`enable_condition` / `condition_mode` / `condition_triggers`）。它们不进入普通 `SwitchMember`、`StageSlot` 或常显模型；未开启生效前提时不读取普通部件档变量，开启时用前提条件门控 `[Key*]` 与贴图替换块。
 - 槽身份：hash 槽为 `hash:<小写 hash>`；具名槽和 ps-t 槽为 `<小写来源节>:<小写赋值目标>`。命名空间、ps-t 序号均参与身份，不使用 UI 行号。
 - 工程仍为 FORMAT_VERSION 2，原加载接口仍返回五项。可选 `color_groups`、`texture_resources`、`group_order`、`texture_sources` 独立加载；格式错误明确报错，不静默清空。
 - 默认档为第 0 档，明确记录每个已入组槽的 Resource；后续档缺键表示动态沿用当前默认，不表示恢复游戏原图。一个槽最多属于一个换色组。
@@ -194,7 +195,17 @@
 - 已输出工具资源后来出现非托管引用时，保护其声明并阻止改名、改路径或撤销；引用按完整 Resource 标识匹配，不把 ResourceNewer、ResourceNew.extra 当作 ResourceNew。
 - 工程缺失时，INI 中已输出的工具资源作为只读资源恢复、去重展示。即使暂未引用也保留声明，不能在下一次保存时悄悄消失。
 
-## 12. 相关文件
+## 12. 目录模组合并（Mod Merger v2）
+
+- **原子单元收敛与安全拆包守卫**：目录勘察按 `[Resource*]` `filename =` 资产存在性与内联主控结构收敛原子 `ModUnit`；`--compress` 去重导致子变体缺失资源或无子变体源文件的包标记为 `compressed` 并禁止拆包（`can_unpack = False`）；含多快捷键、`[Present]` 算术或自定义 `namespace` 的复合包标记为 `multi2d`，仅在显式确认后允许拆包；普通 1D 完整包为 `unpackable1d`。
+- **非合并 `namespace =` 隔离与 Hash 聚类**：带有自定义 `namespace =` 的独立 Mod / 预设菜单 / 辅助脚本绝不误判为合并侧车；仅追踪资源替换型命令（含文件内本地 `[CommandList*]` 间接调用，排除外部纯 FX 钩子）的 Override Hash 聚类区分竞争外观与独立伴生组件。
+- **零重复多 INI 编译与共享 Namespace 保留**：支持跨目录单槽多 INI 组合与同一源文件跨槽复用（每个参与源 INI 只编译一次 `.namespace.ini`，在 master 各 `$swapvar == k` 分支按需调用）；已有顶层 `namespace =` 原地替换而不重复叠加；与主单元共享同一自定义 `namespace` 的随档附件复用相同目标 `ns_idx`，并对同 namespace 内的同名 Override 节自动加 `__addonN` 后缀消除碰撞。
+- **持久化接管快照与 Manifest v2 原地重应用**：首次接管第三方合并产物或拆包启用态内联主控时，先将旧主控与侧车原字节归档至持久化接管快照目录，再原子写入新主控、侧车、三态源文件重命名（`switch` / `disable` / `standalone`）与 `format_version = 2` 清单（向后兼容 v1 读取）。后续调整档位、按键、输出名或三态处置支持直接原地增量重应用，保留初始接管快照与每个源文件的 `originally_disabled` 记录；若已受管 `.namespace.ini` 的 SHA-256 遭外部篡改则阻止覆盖与恢复，中途任何异常全量回滚。
+- **双模式安全恢复**：
+  - `回滚接管前快照`（`rollback_takeover_snapshot`）：校验并删除当前 ISWM 主控与侧车，按 `originally_disabled` 精确还原全部源文件启用/禁用状态，并原字节恢复接管快照中的旧合并文件，最后清理清单与快照。
+  - `拆分并恢复独立 Mod`（`split_and_enable_all`）：校验并删除 ISWM 主控与侧车，仅重新启用参与切换及由 ISWM 禁用的独立源 INI，原本已禁用（`originally_disabled = True` 且 `role = "disable"`）、已吸收附件及压缩包残缺子 INI 始终保持禁用。
+
+## 13. 相关文件
 
 - `app/core/ini_parser.py`：解析 section、drawindexed、变量、KeyBinding、切换逻辑警告、parts_fingerprint。
 - `app/core/ini_writer.py`：ISWM HEADER/SECTION 删除与重建、挂载点路径条件、直出成员、变量冲突检查、空 if 清理、完整文件回写。
@@ -203,9 +214,10 @@
 - `app/core/migrator.py`：自动迁移候选、顶点数变化项、成员移除、挂载点档位索引重排与 `stage_names` 保留（递归）。
 - `app/core/rollback.py`：保存前/恢复前回滚点创建、列表枚举和原子恢复。
 - `app/core/config.py`：打包安全数据根目录 `default_data_root()` 与 `config.json`（语言/主题）原子读写。
-- `app/core/mod_merger.py`：目录模组合并、受管清单恢复与旧 master/namespace 安全迁移。
+- `app/core/mod_merger.py`：目录模组合并 v2 引擎（资产完整性校验、原子单元/附件收敛、Hash 聚类、零重复多 INI 与共享 namespace 编译、干跑预演、接管快照、Manifest v2 原地重应用与双模式恢复，同时兼容 v1 接口）。
 - `app/core/game_template.py`：各游戏 `$active = 1` 目标节规则与自动识别。
 - `app/ui/migration_dialog.py`：顶点数变化成员的逐项映射弹窗。
 - `app/ui/parts_pool.py`：常显右键菜单、候选池过滤、managed/fixed 置灰与禁拖。
 - `app/ui/state.py`：当前挂载点、候选池、跨链互斥、联动规则。
 - `app/ui/group_list.py`：树形层级、新建子组、挂载点管理。
+- `app/ui/merge_page.py`：目录模组合并 v2 双栏工作台（接管/托管条、原子单元与附件卡片、跨目录多 INI 队列与实时预演/日志）。

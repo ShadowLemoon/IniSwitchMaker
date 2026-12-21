@@ -35,19 +35,18 @@ IniSwitchMaker 是面向 Windows 的 3DMigoto INI 切换组桌面编辑器，使
 
 ## 成员模型与归属
 
-- 普通 `drawindexed` 与简单跳过 IB 必须使用独立类型：`DrawIndexedMember` 和 `SimpleSkipMember`。
-- 切换组以树组织：`Group` 持有 `name` / `key` / `back` / `slots` / `children`；`StageSlot`（挂载点）持有 `parent_slot` / `parent_stage` / `var` / `members` / `stages`。成员和档位归挂载点，不归 Group 层；Group 上不存在 `stage_count`。
-- `Group.slots` 与 `FixedGroup.members` 使用 `SwitchMember` 联合类型承载两类成员；不要用 hash 哨兵、可选字段堆叠或单一万能成员类重新混合语义。
-- 常显成员统一由独立 `FixedGroup` 聚合。`FixedGroup` 不是普通 `Group`，不具有按键、变量和档位，也不对应真实 INI Section。
-- 运行时接口传递完整 `FixedGroup`；不要重新引入分散的裸 `fixed_members` 列表或让 UI、Writer、迁移各自维护常显特殊分支。
-- 一个成员可以出现在同一条祖先链的多个节点中（父档勾选 + 子组勾选），但不得跨链出现；常显成员与整棵树互斥。归属查询和变更统一经过 `AppState.member_owner()`、`member_position()`、`toggle_fixed_member()`、`add_member_to_current_group()` 等状态 API，不要在面板中各自拼接列表判断。
+- 普通 `drawindexed`、简单跳过 IB 与部件打包使用独立类型：`DrawIndexedMember`、`SimpleSkipMember` 和 `BundleMember`（对应 `PartBundle`）。
+- 部件组采用统一 2×2 模型：`Group` 持有 `name` / `key` / `back` / `slots` / `children`，并通过 `enable_switch`（启用按键切换）与 `enable_condition`（启用生效前提，`condition_mode` / `condition_triggers`）两个正交开关覆盖普通切换组、带前提切换组、纯条件联动组与无切换固定组；`StageSlot`（挂载点）持有 `parent_slot` / `parent_stage` / `var` / `members` / `stages`。成员和档位归挂载点，不归 Group 层；Group 上不存在 `stage_count`。
+- 每个工程始终内置一个不可删、置顶的默认常显组（`Group(is_default_fixed=True, enable_switch=False, enable_condition=False)`），矩阵为单列「显示」勾选：普通部件与打包件加入时默认勾选（常显），取消勾选即常隐；简单跳过 IB 加入时默认不勾选（输出无条件 `handling = skip`），勾选则始终显示。`FixedGroup` 仅保留为旧工程 `fixed_members` 加载与底层接口的兼容容器，恢复工程时无损合入内置常显组。
+- `ColorGroup` 同样支持可选生效前提（`enable_condition` / `condition_mode` / `condition_triggers`），开启时用条件求解器门控其 `[Key*]` 与贴图替换块。
+- 一个成员可以出现在同一条祖先链的多个节点中（父档勾选 + 子组勾选），但不得跨链出现；内置常显组与其他顶层组互斥。归属查询和变更统一经过 `AppState.member_owner()`、`member_position()`、`toggle_fixed_member()`、`add_member_to_current_group()` 等状态 API，不要在面板中各自拼接列表判断。
 - 同一父挂载档允许并列多个子组；新子组只能使用该父档尚未被其他子分支占用的成员，同级子组之间继续遵守跨链互斥。
-- 前端正常状态不会产生同一成员同时属于切换组和常显的工程；不要为这种不存在的历史状态增加猜测性的“普通组优先”迁移或自动去重规则。
+- 生效前提通过 `app/core/condition_solver.py` 做 DAG 递归求解与布尔化简，检测循环依赖（`has_cycle`）与失效依赖（`missing_triggers`），保存前阻断非法前提。
 
 ## 工程 JSON 兼容
 
-- 成员 JSON 使用显式 `kind` 判别：`drawindexed` 或 `simple_skip`；旧工程中无 `kind` 的普通成员及已有兼容格式仍须可加载。
-- JSON 继续使用 `fixed_members` 键保存 `FixedGroup.members`，加载后包装成 `FixedGroup`；不要仅为运行时重构改名该键。
+- 成员 JSON 使用显式 `kind` 判别：`drawindexed`、`simple_skip` 或 `bundle`；旧工程中无 `kind` 的普通成员及已有兼容格式仍须可加载。
+- 兼容加载旧版 `fixed_members`（合入内置常显组）与旧版 `link_groups`（无损转换为 `Group(enable_switch=False, enable_condition=True)`）；`part_bundles` 独立加载并在格式损坏时抛 `ProjectFileError`。
 - 新字段必须保持旧工程可加载。除非存在真实不兼容变化，不要随意提升 `FORMAT_VERSION`。
 - 工程保存使用临时文件加 `os.replace` 原子覆盖；不要改成直接覆盖目标 JSON。
 
@@ -57,10 +56,9 @@ IniSwitchMaker 是面向 Windows 的 3DMigoto INI 切换组桌面编辑器，使
 - 简单跳过在档位矩阵中统一聚类显示，不要按成员重复拆出多个同名分类标题。
 - 档位复选框语义固定为“勾选即显示”：
   - 勾选：该档位不输出 `handling = skip`。
-  - 未勾选：该档位输出条件式 `handling = skip`。
+  - 未勾选：该档位输出条件式 `handling = skip`（无切换组未勾选时输出无条件 `handling = skip`）。
   - 所有档位均勾选：不生成该简单跳过 Section。
-- 简单跳过加入 `FixedGroup` 表示始终显示，因此不生成无条件或条件式 skip 块。
-- 简单跳过支持在部位池右键加入或移出常显；已属于普通组时不能加入常显，已常显时禁止拖入普通组。
+- 简单跳过支持在部位池右键加入或移出内置常显组（默认不勾选以支持“始终跳过”）；已属于其他组时不能加入常显，已常显时禁止拖入其他组。
 - 左侧简单跳过成员作为独立可折叠组显示，标题包含成员数量；没有成员时标题和列表都隐藏，并纳入“全部展开/全部收起”。
 
 ## INI 解析、迁移与回写边界

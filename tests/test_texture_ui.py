@@ -72,7 +72,7 @@ class TextureUiTests(unittest.TestCase):
         self.assertEqual(self.page.matrix_stack.currentWidget(), self.page.stage_matrix)
         self.assertTrue(self.page.group_meta_bar.slot_hint.isVisible())
         self.state.select_color_group(g)
-        self.assertEqual(self.page.group_list.list.currentRow(), 1)
+        self.assertEqual(self.page.group_list.list.currentRow(), 2)
 
     def test_shared_variable_keys_and_root_order(self):
         first = self.color()
@@ -81,11 +81,11 @@ class TextureUiTests(unittest.TestCase):
         self.assertNotEqual(first.var, ordinary.slots[0].var)
         self.assertNotEqual(first.key, ordinary.key)
         self.state.move_root_group(ordinary, first)
-        self.assertIs(self.state.root_groups()[0], ordinary)
+        self.assertIs(self.state.root_groups()[1], ordinary)
         extra = self.state.texture_project()
-        self.assertEqual(extra.group_order, ["ordinary:0", "color:0"])
+        self.assertEqual(extra.group_order, ["ordinary:0", "ordinary:1", "color:0"])
         self.state.restore_textures(extra)
-        self.assertIs(self.state.root_groups()[0], ordinary)
+        self.assertIs(self.state.root_groups()[1], ordinary)
 
     def test_qt_drop_routes_into_empty_matrix_and_populated_table(self):
         from app.ui.texture_pool import TEXTURE_MIME
@@ -271,11 +271,11 @@ class TextureUiTests(unittest.TestCase):
             self.page._on_save()
         error.assert_not_called()
         persist.assert_called_once()
-        self.assertEqual([g.name for g in self.state.root_groups()], [ordinary.name, color.name])
+        self.assertEqual([g.name for g in self.state.root_groups()], ["常显", ordinary.name, color.name])
         self.assertIs(self.state.current_color_group(), color)
-        self.assertEqual(self.page.group_list.list.currentRow(), 1)
+        self.assertEqual(self.page.group_list.list.currentRow(), 2)
         self.assertEqual(self.page.pool_stack.currentWidget(), self.page.texture_pool)
-        self.assertEqual(self.state.texture_project().group_order, ["ordinary:0", "color:0"])
+        self.assertEqual(self.state.texture_project().group_order, ["ordinary:0", "ordinary:1", "color:0"])
 
     def test_problem_filter_includes_known_preview_errors_and_clears_on_success(self):
         (self.path.parent / "red.png").write_bytes(b"broken image")
@@ -300,18 +300,20 @@ class TextureUiTests(unittest.TestCase):
             dialog.deleteLater()
 
     def test_native_model_reorder_then_delete_targets_current_ordinary_group(self):
+        dfg = self.state.default_fixed_group()
         self.page.group_list._on_new()
         first = self.state.current_group()
         self.color()
         self.page.group_list._on_new()
         second = self.state.current_group()
         model = self.page.group_list.list.model()
-        self.assertTrue(model.moveRows(QModelIndex(), 2, 1, QModelIndex(), 0))
-        self.assertIs(self.state.root_groups()[0], second)
+        # 列表顺序：[常显(0), first(1), color(2), second(3)] -> 把 second 移到常显之后（行 1）
+        self.assertTrue(model.moveRows(QModelIndex(), 3, 1, QModelIndex(), 1))
+        self.assertIs(self.state.root_groups()[1], second)
         self.assertIs(self.state.current_group(), second)
-        self.assertEqual(self.state.current_index(), 0)
+        self.assertEqual(self.state.current_index(), 1)
         self.page.group_list._on_delete()
-        self.assertEqual(self.state.groups(), [first])
+        self.assertEqual(self.state.groups(), [dfg, first])
         self.assertFalse(any(g is second for g in self.state.root_groups()))
 
     def test_pool_fold_state_survives_search_and_switch(self):
@@ -344,7 +346,7 @@ class TextureUiTests(unittest.TestCase):
             with patch("app.ui.editor_page.MessageBox.exec", return_value=1):
                 self.page._refresh_texture_sources()
             self.assertIs(self.state.current_color_group(), color)
-            self.assertEqual([g.name for g in self.state.root_groups()], [ordinary.name, color.name])
+            self.assertEqual([g.name for g in self.state.root_groups()], ["常显", ordinary.name, color.name])
             self.assertIn("来源变化", self.page.color_matrix.table.verticalHeaderItem(0).text())
             self.state.remove_texture_slot(identity)
             self.state.add_texture_slot(identity)

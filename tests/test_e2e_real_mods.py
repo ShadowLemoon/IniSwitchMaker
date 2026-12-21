@@ -377,10 +377,12 @@ class RealModsE2ETests(unittest.TestCase):
         self.assertEqual(reopened.warnings, [])
         self.assertFalse(reopened.has_user_switch_block)
         self.assertEqual(reopened.parts_fingerprint, doc.parts_fingerprint)
-        self.assertEqual(len(fresh_state.groups()), 1)
-        self.assertEqual(len(fresh_state.groups()[0].children), 2)
-        self.assertEqual(fresh_state.groups()[0].slots[0].stage_names, ["标准", "裸装"])
-        self.assertEqual(fresh_state.groups()[0].children[0].slots[0].stage_names, ["全护具", "仅护肩"])
+        non_fixed = [g for g in fresh_state.groups() if not g.is_default_fixed]
+        self.assertEqual(len(non_fixed), 1)
+        self.assertIsNotNone(fresh_state.default_fixed_group())
+        self.assertEqual(len(non_fixed[0].children), 2)
+        self.assertEqual(non_fixed[0].slots[0].stage_names, ["标准", "裸装"])
+        self.assertEqual(non_fixed[0].children[0].slots[0].stage_names, ["全护具", "仅护肩"])
 
         # 回滚到首次保存前，验证字节级完整恢复原始模组 INI
         first_rb = rbs[0]

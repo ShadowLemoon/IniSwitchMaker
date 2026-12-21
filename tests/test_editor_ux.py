@@ -372,10 +372,10 @@ class EditorUxQtTests(_QtTestBase):
         self.assertIn("常驻", base_texts)
         self.assertIn("→腿部", leg_texts)
 
-        # GroupList 展开多分表叶子：鞋 + 腿部 + 2分表 + 脚环 = 5 行
-        self.assertEqual(glist.list.count(), 5)
-        # 点击「腿部」第 2 分表叶子（行 3）直接切到 (leg, slot 1)
-        glist.list.setCurrentRow(3)
+        # GroupList 展开多分表叶子：内置常显 + 鞋 + 腿部 + 2分表 + 脚环 = 6 行
+        self.assertEqual(glist.list.count(), 6)
+        # 点击「腿部」第 2 分表叶子（行 4）直接切到 (leg, slot 1)
+        glist.list.setCurrentRow(4)
         _APP.processEvents()
         self.assertIs(state.current_group(), leg)
         self.assertEqual(state.current_slot_index(), 1)
@@ -868,6 +868,155 @@ class EditorUxQtTests(_QtTestBase):
                     for w in _APP.topLevelWidgets()
                 )
             )
+
+    def test_three_column_splitter_stays_pixel_stable_across_all_group_switches(self) -> None:
+        """在根组、多分表多并列子组、空父档警示、3 级孙子组与换色组间反复切换，三栏分界线必须 0px 漂移。"""
+        from app.models.texture import ColorGroup
+
+        calls = [
+            DrawCall("TextureOverrideBodyA", i, f"超长测试部位名称_{i} (1200)", f"{1200 + i}, 0, 0", i, False)
+            for i in range(10)
+        ]
+        doc = IniDocument(
+            path=Path("splitter_stability.ini"),
+            encoding="utf-8",
+            line_ending="\n",
+            raw_lines=[],
+            sections={"TextureOverrideBodyA": calls},
+            source_section_names=("TextureOverrideBodyA",),
+        )
+        ms = [_draw("TextureOverrideBodyA", c.label, c.raw_args) for c in calls]
+
+        grandchild = Group(
+            "三级孙子超长分组名称",
+            "VK_F3",
+            slots=[
+                StageSlot(
+                    parent_slot=0,
+                    parent_stage=0,
+                    var="$grandchild_long_var",
+                    members=[ms[0]],
+                    stages=[[0]],
+                    stage_names=["三级超长孙档名称"],
+                )
+            ],
+        )
+        empty_child = Group(
+            "空父档子组",
+            "VK_F8",
+            slots=[
+                StageSlot(
+                    parent_slot=0,
+                    parent_stage=4,
+                    var="$empty_child_var",
+                    members=[],
+                    stages=[[]],
+                )
+            ],
+        )
+        child = Group(
+            "四分表多并列子切换组",
+            "VK_DOWN",
+            slots=[
+                StageSlot(
+                    parent_slot=0,
+                    parent_stage=i,
+                    var=f"$leg_branch_{i}",
+                    members=[ms[i]],
+                    stages=[[0]],
+                    stage_names=[f"超长腿部变体名称_{i}"],
+                )
+                for i in range(4)
+            ],
+            children=[grandchild],
+        )
+        siblings = [
+            Group(
+                f"并列子切换组_{k}",
+                f"VK_F{k + 4}",
+                slots=[
+                    StageSlot(
+                        parent_slot=0,
+                        parent_stage=0,
+                        var=f"$sibling_var_{k}",
+                        members=[ms[4 + k]],
+                        stages=[[0]],
+                    )
+                ],
+            )
+            for k in range(3)
+        ]
+        root = Group(
+            "根部鞋履超长分组名",
+            "VK_UP",
+            slots=[
+                StageSlot(
+                    var="$shoes_root",
+                    members=ms,
+                    stages=[[0, 1, 2, 3, 4, 5, 6], [1], [2], [3], []],
+                    stage_names=[
+                        "穿鞋高跟超长名称A",
+                        "裸足光腿超长名称B",
+                        "泳装夏日超长名称C",
+                        "礼服晚宴超长名称D",
+                        "空档位E",
+                    ],
+                )
+            ],
+            children=[child, *siblings, empty_child],
+        )
+        color = ColorGroup("独立换色超长分组", "VK_F9", "$color_long_var")
+
+        state = AppState()
+        page = self._track(EditorPage(state))
+        page.resize(1280, 800)
+        page.show()
+        state.set_document(doc)
+        state.set_groups([root])
+        state.add_color_group(color)
+        page.content_stack.setCurrentIndex(1)
+        state.set_current_group_ref(root, 0)
+        _APP.processEvents()
+
+        def assert_zero_drift(win_w: int, win_h: int, target_sizes: list[int]) -> None:
+            page.resize(win_w, win_h)
+            _APP.processEvents()
+            page.splitter.setSizes(target_sizes)
+            _APP.processEvents()
+            before = list(page.splitter.sizes())
+            self.assertEqual(page.width(), win_w)
+
+            sequence = [
+                ("root", root, 0),
+                ("child_slot_0_4slots_3sibs", child, 0),
+                ("child_slot_3", child, 3),
+                ("empty_parent_child", empty_child, 0),
+                ("grandchild_3level", grandchild, 0),
+                ("color_group", color, 0),
+                ("back_to_root", root, 0),
+            ]
+            for label, grp, s_idx in sequence:
+                if isinstance(grp, ColorGroup):
+                    state.set_current_group_ref(grp)
+                else:
+                    state.set_current_group_ref(grp, s_idx)
+                _APP.processEvents()
+                after = list(page.splitter.sizes())
+                self.assertEqual(
+                    after,
+                    before,
+                    f"Splitter drifted at {win_w}x{win_h} on {label}: {before} -> {after}",
+                )
+                self.assertEqual(page.width(), win_w)
+                self.assertLessEqual(page.parts_pool.minimumSizeHint().width(), 240)
+                self.assertLessEqual(page.texture_pool.minimumSizeHint().width(), 240)
+                self.assertLessEqual(page.group_list.minimumSizeHint().width(), 220)
+                self.assertLessEqual(page.group_meta_bar.minimumSizeHint().width(), 420)
+                self.assertLessEqual(page.stage_matrix.minimumSizeHint().width(), 420)
+                self.assertLessEqual(page.color_matrix.minimumSizeHint().width(), 420)
+
+        assert_zero_drift(1280, 800, [280, 250, 730])
+        assert_zero_drift(1024, 720, [250, 225, 510])
 
 
 if __name__ == "__main__":

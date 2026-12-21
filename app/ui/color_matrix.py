@@ -5,7 +5,14 @@ from pathlib import PureWindowsPath
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QTableWidgetItem, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QHBoxLayout,
+    QSizePolicy,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
 from qfluentwidgets import (
     Action,
     CaptionLabel,
@@ -74,6 +81,8 @@ class ColorMatrix(QWidget, RetranslatableMixin):
         bar.setSpacing(8)
         self.hint = CaptionLabel("")
         self.hint.setWordWrap(True)
+        self.hint.setMinimumWidth(0)
+        self.hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         bar.addWidget(self.hint, 1)
         self.add_button = PushButton(FluentIcon.ADD, "")
         self.add_button.clicked.connect(self._add_stage)
@@ -83,6 +92,8 @@ class ColorMatrix(QWidget, RetranslatableMixin):
         self.empty = CaptionLabel("")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty.setWordWrap(True)
+        self.empty.setMinimumWidth(0)
+        self.empty.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         root.addWidget(self.empty)
 
         self.table = TableWidget(self)

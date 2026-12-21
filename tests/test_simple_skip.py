@@ -537,14 +537,16 @@ class SimpleSkipTests(unittest.TestCase):
 
         self.assertTrue(state.is_simple_skip_managed(member))
         state.update_simple_skip(member, "TextureOverrideNewIB", "87654321")
+        dfg = state.default_fixed_group()
+        self.assertIsNotNone(dfg)
         self.assertEqual(
-            state.fixed_group(),
-            FixedGroup([simple_skip("TextureOverrideNewIB", "87654321")]),
+            dfg.slots[0].members,
+            [simple_skip("TextureOverrideNewIB", "87654321")],
         )
 
         state.remove_simple_skip(member)
         self.assertEqual(state.simple_skips(), [])
-        self.assertEqual(state.fixed_group(), FixedGroup())
+        self.assertEqual(dfg.slots[0].members, [])
 
     def test_state_does_not_fix_simple_skip_already_in_group(self) -> None:
         state = AppState()
@@ -567,7 +569,7 @@ class SimpleSkipTests(unittest.TestCase):
         fixed_state = AppState()
         fixed_state.set_groups([legacy_group("Body", "VK_UP", "$body", [], [[]])])
         self.assertTrue(fixed_state.toggle_fixed_member(member))
-        self.assertIs(fixed_state.member_owner(member), fixed_state.fixed_group())
+        self.assertIs(fixed_state.member_owner(member), fixed_state.default_fixed_group())
         self.assertFalse(fixed_state.add_member_to_current_group(member))
         self.assertEqual(fixed_state.groups()[0].slots[0].members, [])
 

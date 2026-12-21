@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QBrush, QColor, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -27,6 +27,7 @@ from qfluentwidgets import (
     CaptionLabel,
     CheckBox,
     ComboBox,
+    FlowLayout,
     FluentIcon,
     LineEdit,
     MessageBox,
@@ -46,6 +47,7 @@ from qfluentwidgets import (
 from app.i18n.core import _
 from app.i18n.retranslatable import RetranslatableMixin
 from app.models import (
+    BundleMember,
     DrawCall,
     DrawIndexedMember,
     Group,
@@ -55,7 +57,7 @@ from app.models import (
     member_identity,
 )
 from app.ui.group_list import _MountTargetDialog
-from app.ui.parts_pool import DRAWCALL_MIME, SIMPLE_SKIP_MIME
+from app.ui.parts_pool import BUNDLE_MIME, DRAWCALL_MIME, SIMPLE_SKIP_MIME
 from app.ui.state import AppState
 
 
@@ -68,6 +70,8 @@ class _MatrixRow:
 
 
 def _member_bucket(member) -> tuple[str, str]:
+    if isinstance(member, BundleMember):
+        return ("bundle", "")
     if isinstance(member, SimpleSkipMember):
         return ("simple_skip", "")
     return ("section", member.section)
@@ -81,6 +85,48 @@ def _section_short(name: str) -> str:
         if idx >= 0:
             return raw[idx:]
     return raw or name
+
+
+class _ChipFlowLayout(FlowLayout):
+    """流式芯片布局：最小宽度恒为 0（绝不撑宽三栏分界线），超宽时自动换行并自适应高度。"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent, needAni=False, isTight=False)
+        self.setContentsMargins(0, 0, 0, 0)
+        self.setHorizontalSpacing(6)
+        self.setVerticalSpacing(4)
+
+    def minimumSize(self) -> QSize:
+        sz = super().minimumSize()
+        return QSize(0, sz.height())
+
+    def _doLayout(self, rect: QRect, move: bool) -> int:
+        margin = self.contentsMargins()
+        avail_w = max(0, rect.width() - margin.left() - margin.right())
+        x = rect.x() + margin.left()
+        y = rect.y() + margin.top()
+        row_h = 0
+        space_x = self.horizontalSpacing()
+        space_y = self.verticalSpacing()
+        right_edge = rect.right() - margin.right()
+
+        for item in self._items:
+            w = item.widget()
+            if w is not None and w.isHidden():
+                continue
+            hint = item.sizeHint()
+            item_w = min(hint.width(), avail_w) if avail_w > 0 else hint.width()
+            item_h = hint.height()
+            if x + item_w > right_edge + 1 and row_h > 0:
+                x = rect.x() + margin.left()
+                y += row_h + space_y
+                row_h = 0
+            if move:
+                item.setGeometry(QRect(QPoint(x, y), QSize(item_w, item_h)))
+            x += item_w + space_x
+            row_h = max(row_h, item_h)
+
+        return y + row_h + margin.bottom() - rect.y()
 
 
 class _StageVerticalHeader(QHeaderView):
@@ -220,24 +266,36 @@ class StageMatrix(QWidget, RetranslatableMixin):
         crumb_row.setSpacing(8)
         self.lbl_breadcrumb = CaptionLabel("")
         self.lbl_breadcrumb.setWordWrap(True)
+        self.lbl_breadcrumb.setMinimumWidth(0)
+        self.lbl_breadcrumb.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
         crumb_row.addWidget(self.lbl_breadcrumb, 1)
         self.btn_back_parent = PushButton(FluentIcon.RETURN, "")
+        self.btn_back_parent.setMaximumWidth(190)
         self.btn_back_parent.clicked.connect(self._on_back_to_parent)
         crumb_row.addWidget(self.btn_back_parent)
         branch_layout.addLayout(crumb_row)
 
-        # Row B: 分表切换胶囊标签行 + 扩展到其他上级档位
+        # Row B: 分表切换胶囊标签行（流式换行，避免多分表撑宽右栏） + 扩展到其他上级档位
         self._slot_btn_group = QButtonGroup(self)
         self._slot_btn_group.setExclusive(True)
-        self.slot_bar = QHBoxLayout()
-        self.slot_bar.setSpacing(6)
+        slot_row = QHBoxLayout()
+        slot_row.setSpacing(6)
         self.slot_label = CaptionLabel("")
-        self.slot_bar.addWidget(self.slot_label)
-        self.slot_bar.addStretch(1)
-        self.btn_add_mount = PushButton(FluentIcon.ADD, "")
+        self.slot_label.setContentsMargins(0, 5, 0, 0)
+        slot_row.addWidget(self.slot_label, 0, Qt.AlignmentFlag.AlignTop)
+        self.slot_chips_host = QWidget(self.branch_card)
+        self.slot_chips_host.setMinimumWidth(0)
+        self.slot_chips_host.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        self.slot_bar = _ChipFlowLayout(self.slot_chips_host)
+        self.btn_add_mount = PushButton(FluentIcon.ADD, "", self.slot_chips_host)
         self.btn_add_mount.clicked.connect(self._on_add_mount)
         self.slot_bar.addWidget(self.btn_add_mount)
-        branch_layout.addLayout(self.slot_bar)
+        slot_row.addWidget(self.slot_chips_host, 1)
+        branch_layout.addLayout(slot_row)
 
         # Row C: 本表变量 + 生效条件 + 移除此分表
         var_row = QHBoxLayout()
@@ -245,11 +303,17 @@ class StageMatrix(QWidget, RetranslatableMixin):
         self.lbl_slot_var = BodyLabel("")
         var_row.addWidget(self.lbl_slot_var)
         self.edit_slot_var = LineEdit()
-        self.edit_slot_var.setFixedWidth(130)
+        self.edit_slot_var.setMinimumWidth(72)
+        self.edit_slot_var.setMaximumWidth(120)
         self.edit_slot_var.editingFinished.connect(self._on_slot_var_done)
         var_row.addWidget(self.edit_slot_var)
 
         self.lbl_condition = CaptionLabel("")
+        self.lbl_condition.setWordWrap(True)
+        self.lbl_condition.setMinimumWidth(0)
+        self.lbl_condition.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
         self.lbl_condition.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         var_row.addWidget(self.lbl_condition, 1)
 
@@ -269,6 +333,10 @@ class StageMatrix(QWidget, RetranslatableMixin):
         ep_layout.setSpacing(6)
         self.lbl_empty_parent = CaptionLabel("")
         self.lbl_empty_parent.setWordWrap(True)
+        self.lbl_empty_parent.setMinimumWidth(0)
+        self.lbl_empty_parent.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
         ep_layout.addWidget(self.lbl_empty_parent, 1)
         self.btn_goto_parent_check = PushButton(FluentIcon.EDIT, "")
         self.btn_goto_parent_check.clicked.connect(self._on_back_to_parent)
@@ -276,27 +344,41 @@ class StageMatrix(QWidget, RetranslatableMixin):
         self.empty_parent_banner.hide()
         root.addWidget(self.empty_parent_banner)
 
-        # ---- 子组：同级并列子组快捷条 ----
+        # ---- 子组：同级并列子组快捷条（流式换行，绝不撑宽三栏） ----
         self.sibling_banner = QFrame(self)
         self.sibling_banner.setObjectName("siblingBanner")
-        self.sibling_layout = QHBoxLayout(self.sibling_banner)
-        self.sibling_layout.setContentsMargins(8, 3, 8, 3)
-        self.sibling_layout.setSpacing(6)
+        sib_outer = QHBoxLayout(self.sibling_banner)
+        sib_outer.setContentsMargins(8, 4, 8, 4)
+        sib_outer.setSpacing(6)
         self.lbl_siblings = CaptionLabel("")
-        self.sibling_layout.addWidget(self.lbl_siblings)
-        self.sibling_layout.addStretch(1)
+        self.lbl_siblings.setContentsMargins(0, 5, 0, 0)
+        sib_outer.addWidget(self.lbl_siblings, 0, Qt.AlignmentFlag.AlignTop)
+        self.sibling_chips_host = QWidget(self.sibling_banner)
+        self.sibling_chips_host.setMinimumWidth(0)
+        self.sibling_chips_host.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        self.sibling_layout = _ChipFlowLayout(self.sibling_chips_host)
+        sib_outer.addWidget(self.sibling_chips_host, 1)
         self.sibling_banner.hide()
         root.addWidget(self.sibling_banner)
 
-        # ---- 父组：下级子组直达快捷条（仅当当前表有子组挂载时显示） ----
+        # ---- 父组：下级子组直达快捷条（流式换行，绝不撑宽三栏） ----
         self.children_banner = QFrame(self)
         self.children_banner.setObjectName("childrenBanner")
-        self.children_layout = QHBoxLayout(self.children_banner)
-        self.children_layout.setContentsMargins(8, 3, 8, 3)
-        self.children_layout.setSpacing(6)
+        ch_outer = QHBoxLayout(self.children_banner)
+        ch_outer.setContentsMargins(8, 4, 8, 4)
+        ch_outer.setSpacing(6)
         self.lbl_children_strip = CaptionLabel("")
-        self.children_layout.addWidget(self.lbl_children_strip)
-        self.children_layout.addStretch(1)
+        self.lbl_children_strip.setContentsMargins(0, 5, 0, 0)
+        ch_outer.addWidget(self.lbl_children_strip, 0, Qt.AlignmentFlag.AlignTop)
+        self.children_chips_host = QWidget(self.children_banner)
+        self.children_chips_host.setMinimumWidth(0)
+        self.children_chips_host.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        self.children_layout = _ChipFlowLayout(self.children_chips_host)
+        ch_outer.addWidget(self.children_chips_host, 1)
         self.children_banner.hide()
         root.addWidget(self.children_banner)
 
@@ -311,14 +393,24 @@ class StageMatrix(QWidget, RetranslatableMixin):
         self.btn_del_stage.clicked.connect(self._on_del_stage)
         bar.addWidget(self.btn_add_stage)
         bar.addWidget(self.btn_del_stage)
-        bar.addStretch(1)
         self.lbl_table_tip = CaptionLabel("")
-        bar.addWidget(self.lbl_table_tip)
+        self.lbl_table_tip.setMinimumWidth(0)
+        self.lbl_table_tip.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        self.lbl_table_tip.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+        bar.addWidget(self.lbl_table_tip, 1)
         root.addLayout(bar)
 
         self.hint = CaptionLabel("")
         self.hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.hint.setWordWrap(True)
+        self.hint.setMinimumWidth(0)
+        self.hint.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
         root.addWidget(self.hint)
 
         self.table = TableWidget(self)
@@ -413,6 +505,7 @@ class StageMatrix(QWidget, RetranslatableMixin):
         has_member = (
             ev.mimeData().hasFormat(DRAWCALL_MIME)
             or ev.mimeData().hasFormat(SIMPLE_SKIP_MIME)
+            or ev.mimeData().hasFormat(BUNDLE_MIME)
         )
         if has_member and self._state.current_group() is not None:
             ev.acceptProposedAction()
@@ -421,6 +514,7 @@ class StageMatrix(QWidget, RetranslatableMixin):
         if (
             ev.mimeData().hasFormat(DRAWCALL_MIME)
             or ev.mimeData().hasFormat(SIMPLE_SKIP_MIME)
+            or ev.mimeData().hasFormat(BUNDLE_MIME)
         ):
             ev.acceptProposedAction()
 
@@ -429,6 +523,19 @@ class StageMatrix(QWidget, RetranslatableMixin):
         doc = self._state.document()
         if group is None or doc is None:
             ev.ignore()
+            return
+
+        if ev.mimeData().hasFormat(BUNDLE_MIME):
+            bundle_id = (
+                ev.mimeData().data(BUNDLE_MIME).data().decode("utf-8", errors="ignore").strip()
+            )
+            if not bundle_id or self._state.bundle_by_id(bundle_id) is None:
+                ev.ignore()
+                return
+            if self._state.add_member_to_current_group(BundleMember(bundle_id=bundle_id)):
+                ev.acceptProposedAction()
+            else:
+                ev.ignore()
             return
 
         if ev.mimeData().hasFormat(SIMPLE_SKIP_MIME):
@@ -488,10 +595,11 @@ class StageMatrix(QWidget, RetranslatableMixin):
 
     # ---- 分表条与快捷芯片清理 ----
     @staticmethod
-    def _clear_dynamic_buttons(layout: QHBoxLayout, prop_name: str) -> None:
+    def _clear_dynamic_buttons(layout: FlowLayout, prop_name: str) -> None:
         found: list[QWidget] = []
         for i in range(layout.count()):
-            w = layout.itemAt(i).widget()
+            item = layout.itemAt(i)
+            w = item.widget() if item is not None else None
             if w is not None and w.property(prop_name) is not None:
                 found.append(w)
         for w in found:
@@ -502,7 +610,8 @@ class StageMatrix(QWidget, RetranslatableMixin):
     def _slot_buttons(self) -> list[PushButton]:
         found = []
         for i in range(self.slot_bar.count()):
-            w = self.slot_bar.itemAt(i).widget()
+            item = self.slot_bar.itemAt(i)
+            w = item.widget() if item is not None else None
             if (
                 isinstance(w, PushButton)
                 and w is not self.btn_add_mount
@@ -518,12 +627,14 @@ class StageMatrix(QWidget, RetranslatableMixin):
             self.slot_bar.removeWidget(btn)
             btn.hide()
             btn.deleteLater()
+        self.slot_bar.removeWidget(self.btn_add_mount)
         self._clear_dynamic_buttons(self.sibling_layout, "sibling_chip")
         self._clear_dynamic_buttons(self.children_layout, "child_chip")
 
         g = self._state.current_group()
         slot = self._state.current_slot()
         if g is None or slot is None:
+            self.slot_bar.addWidget(self.btn_add_mount)
             self.branch_card.hide()
             self.empty_parent_banner.hide()
             self.sibling_banner.hide()
@@ -541,19 +652,21 @@ class StageMatrix(QWidget, RetranslatableMixin):
                 child_chips.append((f"{stage_lbl} → {child.name} ({child.key})", child, c_slot_idx))
         if child_chips:
             for chip_text, child, c_slot_idx in child_chips:
-                btn = PushButton(chip_text)
+                btn = PushButton(chip_text, self.children_chips_host)
                 btn.setProperty("child_chip", True)
                 btn.setToolTip(_("点击直接跳转到子组「{name}」的对应分表").format(name=child.name))
                 btn.clicked.connect(
                     lambda _c=False, cg=child, cs=c_slot_idx: self._state.set_current_group_ref(cg, cs)
                 )
-                self.children_layout.insertWidget(self.children_layout.count() - 1, btn)
+                self.children_layout.addWidget(btn)
+            self.children_chips_host.updateGeometry()
             self.children_banner.show()
         else:
             self.children_banner.hide()
 
         # 2. 根组：彻底隐藏子组分表条与子组提示条
         if parent is None:
+            self.slot_bar.addWidget(self.btn_add_mount)
             self.branch_card.hide()
             self.empty_parent_banner.hide()
             self.sibling_banner.hide()
@@ -561,16 +674,19 @@ class StageMatrix(QWidget, RetranslatableMixin):
 
         parent_group, _child_idx = parent
         self.branch_card.show()
-        self.lbl_breadcrumb.setText(
-            _("路径：{path}").format(path=self._state.slot_breadcrumb(g, slot_idx))
-        )
-        self.btn_back_parent.setText(_("返回父组「{name}」").format(name=parent_group.name))
+        crumb_text = _("路径：{path}").format(path=self._state.slot_breadcrumb(g, slot_idx))
+        self.lbl_breadcrumb.setText(crumb_text)
+        self.lbl_breadcrumb.setToolTip(crumb_text)
+        back_text = _("返回父组「{name}」").format(name=parent_group.name)
+        self.btn_back_parent.setText(back_text)
+        self.btn_back_parent.setToolTip(back_text)
 
         for idx, own_slot in enumerate(g.slots):
             mount_lbl = self._state.slot_mount_short_label(g, idx)
             btn_text = _("当 {mount}（{n}档）").format(mount=mount_lbl, n=len(own_slot.stages))
-            btn = TogglePushButton(btn_text)
+            btn = TogglePushButton(btn_text, self.slot_chips_host)
             btn.setProperty("slot_index", idx)
+            btn.setToolTip(btn_text)
             self._slot_btn_group.addButton(btn, idx)
             btn.setChecked(idx == slot_idx)
             btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -580,7 +696,10 @@ class StageMatrix(QWidget, RetranslatableMixin):
             btn.clicked.connect(
                 lambda _c=False, b=btn, i=idx: self._on_slot_button_clicked(b, i)
             )
-            self.slot_bar.insertWidget(self.slot_bar.count() - 2, btn)
+            self.slot_bar.addWidget(btn)
+
+        self.slot_bar.addWidget(self.btn_add_mount)
+        self.slot_chips_host.updateGeometry()
 
         avail_targets = self._state.available_mount_targets_for_child(g)
         self.btn_add_mount.setVisible(True)
@@ -633,14 +752,16 @@ class StageMatrix(QWidget, RetranslatableMixin):
                         name=sib_group.name,
                         key=sib_group.key,
                         n=m_count,
-                    )
+                    ),
+                    self.sibling_chips_host,
                 )
                 btn.setProperty("sibling_chip", True)
                 btn.setToolTip(_("点击切换到同级并列子组「{name}」").format(name=sib_group.name))
                 btn.clicked.connect(
                     lambda _c=False, sg=sib_group, ss=sib_slot_idx: self._state.set_current_group_ref(sg, ss)
                 )
-                self.sibling_layout.insertWidget(self.sibling_layout.count() - 1, btn)
+                self.sibling_layout.addWidget(btn)
+            self.sibling_chips_host.updateGeometry()
             self.sibling_banner.show()
         else:
             self.sibling_banner.hide()
@@ -915,11 +1036,17 @@ class StageMatrix(QWidget, RetranslatableMixin):
         if slot is None or not (0 <= m_idx < len(slot.members)):
             return
         m = slot.members[m_idx]
-        label = (
-            _("{name} · {hash}").format(name=m.name, hash=m.hash)
-            if isinstance(m, SimpleSkipMember)
-            else (m.label or _("<未命名>"))
-        )
+        if isinstance(m, BundleMember):
+            bundle = self._state.bundle_by_id(m.bundle_id)
+            label = (
+                _("[打包] {name}（{n}）").format(name=bundle.name, n=len(bundle.members))
+                if bundle is not None
+                else m.bundle_id
+            )
+        elif isinstance(m, SimpleSkipMember):
+            label = _("{name} · {hash}").format(name=m.name, hash=m.hash)
+        else:
+            label = m.label or _("<未命名>")
         mb = MessageBox(
             _("确认移除部位"),
             _("将从当前切换表移除：{label}\n（不影响左栏来源或原 ini 内容；若子组引用了此部位也会同步移除）").format(
@@ -951,6 +1078,17 @@ class StageMatrix(QWidget, RetranslatableMixin):
         slot_idx = self._state.current_slot_index()
 
         menu = RoundMenu(parent=self.table)
+        if not g.enable_switch:
+            act_check_all = Action(FluentIcon.CHECKBOX, _("全部勾选显示"))
+            act_check_all.setEnabled(bool(slot.members))
+            act_check_all.triggered.connect(lambda: self._state.set_stage_all_checked(col, True))
+            act_clear_all = Action(FluentIcon.REMOVE, _("全部取消勾选"))
+            act_clear_all.setEnabled(bool(slot.stages[col]))
+            act_clear_all.triggered.connect(lambda: self._state.set_stage_all_checked(col, False))
+            menu.addAction(act_check_all)
+            menu.addAction(act_clear_all)
+            menu.exec(hh.mapToGlobal(pos), ani=True)
+            return
 
         act_rename = Action(FluentIcon.EDIT, _("重命名档位…"))
         act_rename.triggered.connect(lambda: self._rename_stage_dialog(col))
@@ -1089,8 +1227,9 @@ class StageMatrix(QWidget, RetranslatableMixin):
             )
 
     def _on_column_moved(self, _logical: int, old_visual: int, new_visual: int) -> None:
+        g = self._state.current_group()
         slot = self._state.current_slot()
-        if slot is None or old_visual == new_visual:
+        if g is None or not g.enable_switch or slot is None or old_visual == new_visual:
             return
         if not (0 <= old_visual < len(slot.stages) and 0 <= new_visual < len(slot.stages)):
             return
@@ -1187,6 +1326,8 @@ class StageMatrix(QWidget, RetranslatableMixin):
         )
 
         def fallback_bucket_rank(bucket: tuple[str, str]) -> int:
+            if bucket[0] == "bundle":
+                return -1
             if bucket[0] == "simple_skip":
                 return 10**5
             return doc_sec_order.get(bucket[1], 10**4)
@@ -1321,8 +1462,9 @@ class StageMatrix(QWidget, RetranslatableMixin):
         *,
         has_mounted_children: bool,
         controlling_child: Group | None,
+        always_skip_badge: bool = False,
     ) -> QWidget:
-        """构建单元格复选框；在挂有子组的父档列中标注「常驻」或「→子组」。"""
+        """构建单元格复选框；在挂有子组的父档列中标注「常驻」或「→子组」，或在无切换组中标注「始终跳过」。"""
         holder = QWidget()
         layout = QHBoxLayout(holder)
         layout.setContentsMargins(6, 0, 6, 0)
@@ -1334,6 +1476,25 @@ class StageMatrix(QWidget, RetranslatableMixin):
         cb.toggled.connect(
             lambda state, rr=member_idx, cc=stage_idx: self._on_cell_toggled(rr, cc, state)
         )
+
+        if always_skip_badge and not checked:
+            dark = isDarkTheme()
+            layout.addWidget(cb)
+            badge = QLabel(_("始终跳过"))
+            badge.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+            fg = "#FDBA74" if dark else "#C2410C"
+            bg = "rgba(249, 115, 22, 0.22)" if dark else "rgba(249, 115, 22, 0.14)"
+            badge.setStyleSheet(
+                f"QLabel {{ color: {fg}; background: {bg}; border-radius: 4px; "
+                "padding: 1px 4px; font-size: 11px; }"
+            )
+            tip = _("未勾选的简单跳过 IB 将无条件输出 handling = skip（始终跳过）；勾选后恢复显示。")
+            holder.setToolTip(tip)
+            cb.setToolTip(tip)
+            badge.setToolTip(tip)
+            layout.addWidget(badge)
+            layout.addStretch(1)
+            return holder
 
         if not has_mounted_children or not checked:
             layout.addStretch(1)
@@ -1395,8 +1556,10 @@ class StageMatrix(QWidget, RetranslatableMixin):
             self._last_slot_idx = -1
             return
 
-        self.btn_add_stage.setEnabled(True)
-        self.btn_del_stage.setEnabled(bool(slot.stages))
+        self.btn_add_stage.setVisible(g.enable_switch)
+        self.btn_del_stage.setVisible(g.enable_switch)
+        self.btn_add_stage.setEnabled(g.enable_switch)
+        self.btn_del_stage.setEnabled(g.enable_switch and bool(slot.stages))
 
         slot_idx = self._state.current_slot_index()
         cur_root = self._root_group_of(g)
@@ -1432,7 +1595,21 @@ class StageMatrix(QWidget, RetranslatableMixin):
 
         if not slot.members and not passthrough_members:
             self.hint.setVisible(True)
-            if is_child:
+            if not g.enable_switch:
+                if g.is_default_fixed:
+                    self.hint.setText(
+                        _("把左栏的部位拖到这里（或双击左栏部位）加入常显；普通部位默认勾选（常显），简单跳过 IB 默认不勾选（始终跳过）。")
+                    )
+                elif g.enable_condition:
+                    self.hint.setText(
+                        _("把左栏的部位拖到这里（或双击左栏部位）加入当前联动组；勾选的部位将在生效前提满足时显示。")
+                    )
+                else:
+                    self.hint.setText(
+                        _("把左栏的部位拖到这里（或双击左栏部位）加入当前固定组；勾选即显示，未勾选的简单跳过 IB 将始终跳过。")
+                    )
+                self._show_empty_table([_("显示")])
+            elif is_child:
                 self.hint.setText(
                     _(
                         "从左栏拖入（或双击）需要按 {key} 切换的部位；"
@@ -1443,13 +1620,18 @@ class StageMatrix(QWidget, RetranslatableMixin):
                         mount=mount_lbl,
                     )
                 )
+                headers = [
+                    self._state.stage_display_label(slot, i)
+                    for i in range(len(slot.stages))
+                ]
+                self._show_empty_table(headers or [_("(无档位)")])
             else:
                 self.hint.setText(_("把左栏的部位拖到这里（或双击左栏部位）加入当前切换组。"))
-            headers = [
-                self._state.stage_display_label(slot, i)
-                for i in range(len(slot.stages))
-            ]
-            self._show_empty_table(headers or [_("(无档位)")])
+                headers = [
+                    self._state.stage_display_label(slot, i)
+                    for i in range(len(slot.stages))
+                ]
+                self._show_empty_table(headers or [_("(无档位)")])
             self._last_root_group = cur_root
             self._last_group_ref = g
             self._last_slot_idx = slot_idx
@@ -1495,7 +1677,16 @@ class StageMatrix(QWidget, RetranslatableMixin):
         self.table.setColumnCount(col_count)
         self.table.setRowCount(total_rows)
 
-        if slot.stages:
+        if not g.enable_switch:
+            count = len(slot.stages[0]) if slot.stages else 0
+            text = _("显示 ({n})").format(n=count) if slot.members else _("显示")
+            self.table.setColumnWidth(0, 128)
+            h_item = QTableWidgetItem(text)
+            h_item.setToolTip(
+                _("单列显示模式：勾选 = 显示；未勾选的普通部位隐藏，未勾选的简单跳过 IB 输出无条件 handling = skip（始终跳过）。")
+            )
+            self.table.setHorizontalHeaderItem(0, h_item)
+        elif slot.stages:
             for c in range(len(slot.stages)):
                 stage_lbl = self._state.stage_display_label(slot, c)
                 count = len(slot.stages[c])
@@ -1543,16 +1734,15 @@ class StageMatrix(QWidget, RetranslatableMixin):
 
         row = 0
         for (bucket_kind, section), bucket_rows in buckets.items():
-            short = (
-                _("简单跳过 IB")
-                if bucket_kind == "simple_skip"
-                else _section_short(section)
-            )
-            full_tip = (
-                _("简单跳过 IB 成员组（勾选即显示，未勾选档位自动输出 handling = skip）")
-                if bucket_kind == "simple_skip"
-                else f"[{section}]"
-            )
+            if bucket_kind == "bundle":
+                short = _("打包部件")
+                full_tip = _("打包部件（每个打包件占一行，写回时自动拆回各自原 Section）")
+            elif bucket_kind == "simple_skip":
+                short = _("简单跳过 IB")
+                full_tip = _("简单跳过 IB 成员组（勾选即显示，未勾选档位自动输出 handling = skip）")
+            else:
+                short = _section_short(section)
+                full_tip = f"[{section}]"
             self._rows.append(_MatrixRow(kind="title", section=section))
             self._row_to_member.append(-1)
             self._row_to_section.append(section)
@@ -1572,7 +1762,20 @@ class StageMatrix(QWidget, RetranslatableMixin):
                     self._rows.append(r_info)
                     self._row_to_member.append(-1)
                     self._row_to_section.append(section)
-                    if isinstance(m, SimpleSkipMember):
+                    if isinstance(m, BundleMember):
+                        bundle = self._state.bundle_by_id(m.bundle_id)
+                        if bundle is not None:
+                            base_lbl = _("[打包] {name}（{n}）").format(
+                                name=bundle.name, n=len(bundle.members)
+                            )
+                            raw_detail = "\n".join(
+                                [f"{bundle.name} ({len(bundle.members)})"]
+                                + [f"• [{bm.section}] {bm.label}" for bm in bundle.members]
+                            )
+                        else:
+                            base_lbl = m.bundle_id
+                            raw_detail = m.bundle_id
+                    elif isinstance(m, SimpleSkipMember):
                         base_lbl = _("{name} · {hash}").format(name=m.name, hash=m.hash)
                         raw_detail = f"[{m.section}]\nhash = {m.hash}"
                     else:
@@ -1600,7 +1803,20 @@ class StageMatrix(QWidget, RetranslatableMixin):
                 self._rows.append(r_info)
                 self._row_to_member.append(mi)
                 self._row_to_section.append(section)
-                if isinstance(m, SimpleSkipMember):
+                if isinstance(m, BundleMember):
+                    bundle = self._state.bundle_by_id(m.bundle_id)
+                    if bundle is not None:
+                        lbl = _("[打包] {name}（{n}）").format(
+                            name=bundle.name, n=len(bundle.members)
+                        )
+                        tip = "\n".join(
+                            [f"{bundle.name} ({len(bundle.members)})"]
+                            + [f"• [{bm.section}] {bm.label}" for bm in bundle.members]
+                        )
+                    else:
+                        lbl = m.bundle_id
+                        tip = m.bundle_id
+                elif isinstance(m, SimpleSkipMember):
                     lbl = _("{name} · {hash}").format(name=m.name, hash=m.hash)
                     tip = f"[{m.section}]\nhash = {m.hash}"
                 else:
@@ -1621,6 +1837,10 @@ class StageMatrix(QWidget, RetranslatableMixin):
                         checked,
                         has_mounted_children=has_children,
                         controlling_child=controller,
+                        always_skip_badge=(
+                            not g.enable_switch
+                            and isinstance(m, SimpleSkipMember)
+                        ),
                     )
                     self.table.setCellWidget(row, c, cell_w)
                 self.table.setRowHeight(row, 34)

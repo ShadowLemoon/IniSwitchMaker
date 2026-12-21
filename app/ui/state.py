@@ -16,14 +16,23 @@ from app.models.texture import ColorGroup, TextureProject, TextureResource
 from app.core.game_template import GameKind
 from app.i18n.core import _
 from app.models import (
+    DEFAULT_FIXED_GROUP_NAME,
+    LINK_MODES,
     SIMPLE_SKIP_SECTION_PREFIX,
+    BundleMember,
+    DrawIndexedMember,
     FixedGroup,
     Group,
     IniDocument,
+    LinkMode,
+    PartBundle,
     SimpleSkipMember,
     StageSlot,
     SwitchMember,
+    find_default_fixed_group,
     find_group_parent,
+    iter_groups,
+    make_default_fixed_group,
     member_identity,
     same_member,
 )
@@ -50,8 +59,8 @@ class AppState(QObject):
         super().__init__()
         self._doc: IniDocument | None = None
         self._groups: list[Group] = []
-        self._fixed_group = FixedGroup()
         self._simple_skips: list[SimpleSkipMember] = []
+        self._part_bundles: list[PartBundle] = []
         self._current_index: int = -1
         self._current_group: Group | None = None
         self._current_slot: int = 0
@@ -93,17 +102,24 @@ class AppState(QObject):
             self._textures = TextureProject(resources=generated_texture_resources(doc.raw_lines) if doc else [])
             self._current_color = None
             self._root_order = []
-            # 切换 ini 时清空组、常显成员和简单跳过项
-            self._groups = []
-            self._fixed_group = FixedGroup()
+            # 切换 ini 时重置组、简单跳过与打包件；有文档时自动保留内置默认常显组
             self._simple_skips = []
-            self._current_index = -1
-            self._current_group = None
-            self._current_slot = 0
+            self._part_bundles = []
+            if doc is not None:
+                default_fixed = make_default_fixed_group(_("常显"))
+                self._groups = [default_fixed]
+                self._current_index = 0
+                self._current_group = default_fixed
+                self._current_slot = 0
+            else:
+                self._groups = []
+                self._current_index = -1
+                self._current_group = None
+                self._current_slot = 0
             self.document_changed.emit(doc)
             self.groups_changed.emit()
-            self.current_group_changed.emit(-1)
-            self.current_slot_changed.emit(-1)
+            self.current_group_changed.emit(self._current_index)
+            self.current_slot_changed.emit(0 if self._current_group is not None else -1)
         finally:
             self._suppress_dirty = False
         self.set_dirty(False)
@@ -140,20 +156,389 @@ class AppState(QObject):
         self.current_group_changed.emit(-1)
         self.current_slot_changed.emit(-1)
 
+    # ---- 统一组双开关与生效前提 ----
+    def default_fixed_group(self) -> Group | None:
+        return find_default_fixed_group(self._groups)
+
+    def _normalize_default_fixed_group(self, group: Group) -> Group:
+        group.is_default_fixed = True
+        group.enable_switch = False
+        group.enable_condition = False
+        group.key = ""
+        group.back = ""
+        group.children = []
+        if not group.slots:
+            group.slots = [StageSlot(parent_slot=0, parent_stage=0, var="", members=[], stages=[[]])]
+        else:
+            slot0 = group.slots[0]
+            slot0.var = ""
+            if not slot0.stages:
+                slot0.stages = [[]]
+            elif len(slot0.stages) > 1:
+                slot0.stages = [slot0.stages[0]]
+            group.slots = [slot0]
+        return group
+
+    def _ensure_default_fixed_group(self, *, insert_at_front: bool = False) -> Group:
+        existing = find_default_fixed_group(self._groups)
+        if existing is not None:
+            return self._normalize_default_fixed_group(existing)
+        dfg = make_default_fixed_group(_("常显"))
+        if insert_at_front:
+            self._groups.insert(0, dfg)
+        else:
+            self._groups.append(dfg)
+        return dfg
+
+    def set_group_enable_switch(self, group: Group, enabled: bool) -> tuple[bool, str]:
+        """切换部件组的「启用按键切换」开关。"""
+        if group.is_default_fixed:
+            return False, _("内置「常显」组不支持修改按键切换开关。")
+        if group.enable_switch == enabled:
+            return True, ""
+        if not enabled:
+            if self.parent_of(group) is not None:
+                return False, _("子组必须保持启用按键切换。")
+            if group.children:
+                return False, _("切换组「{name}」下还有子切换组，请先移出或删除子组后再关闭按键切换。").format(
+                    name=group.name
+                )
+            group.enable_switch = False
+            group.key = ""
+            group.back = ""
+            if not group.slots:
+                group.slots = [StageSlot(parent_slot=0, parent_stage=0, var="", members=[], stages=[[]])]
+            else:
+                slot0 = group.slots[0]
+                slot0.var = ""
+                slot0.stages = [list(slot0.stages[0])] if slot0.stages else [[]]
+                slot0.stage_names = [""]
+                group.slots = [slot0]
+            if self._current_group is group and self._current_slot != 0:
+                self._current_slot = 0
+                self.current_slot_changed.emit(0)
+            self.groups_changed.emit()
+            return True, ""
+        # 开启按键切换
+        group.enable_switch = True
+        if not group.key:
+            group.key = self.next_key()
+        if not group.slots:
+            group.slots = [StageSlot(
+                parent_slot=0,
+                parent_stage=0,
+                var=self._next_var_for(group),
+                members=[],
+                stages=[[], []],
+            )]
+        else:
+            slot0 = group.slots[0]
+            if not slot0.var:
+                slot0.var = self._next_var_for(group)
+            while len(slot0.stages) < 2:
+                slot0.stages.append([])
+            slot0.sync_stage_names()
+        self.groups_changed.emit()
+        return True, ""
+
+    def set_group_enable_condition(
+        self,
+        group: Group | ColorGroup,
+        enabled: bool,
+    ) -> bool:
+        """切换部件组或换色组的「启用生效前提」开关。"""
+        if isinstance(group, Group) and group.is_default_fixed:
+            return False
+        if group.enable_condition == enabled:
+            return False
+        group.enable_condition = enabled
+        self.groups_changed.emit()
+        return True
+
+    def set_group_condition_mode(
+        self,
+        group: Group | ColorGroup,
+        mode: LinkMode,
+    ) -> bool:
+        """修改部件组或换色组的生效前提模式（any / all / none）。"""
+        if isinstance(group, Group) and group.is_default_fixed:
+            return False
+        if mode not in LINK_MODES or group.condition_mode == mode:
+            return False
+        group.condition_mode = mode
+        self.groups_changed.emit()
+        return True
+
+    def set_group_condition_triggers(
+        self,
+        group: Group | ColorGroup,
+        triggers: list[SwitchMember],
+    ) -> bool:
+        """整体替换部件组或换色组的生效前提触发源列表。"""
+        if isinstance(group, Group) and group.is_default_fixed:
+            return False
+        deduped: list[SwitchMember] = []
+        seen: set[tuple[str, ...]] = set()
+        for m in triggers:
+            ident = member_identity(m)
+            if ident not in seen:
+                seen.add(ident)
+                deduped.append(m)
+        group.condition_triggers = deduped
+        self.groups_changed.emit()
+        return True
+
+    def add_condition_trigger(
+        self,
+        group: Group | ColorGroup,
+        member: SwitchMember,
+    ) -> bool:
+        if isinstance(group, Group) and group.is_default_fixed:
+            return False
+        if any(same_member(existing, member) for existing in group.condition_triggers):
+            return False
+        group.condition_triggers.append(member)
+        self.groups_changed.emit()
+        return True
+
+    def remove_condition_trigger(
+        self,
+        group: Group | ColorGroup,
+        member: SwitchMember,
+    ) -> bool:
+        if isinstance(group, Group) and group.is_default_fixed:
+            return False
+        for i, existing in enumerate(group.condition_triggers):
+            if same_member(existing, member):
+                del group.condition_triggers[i]
+                self.groups_changed.emit()
+                return True
+        return False
+
+    # ---- 部件打包（PartBundle）----
+    def part_bundles(self) -> list[PartBundle]:
+        return self._part_bundles
+
+    def bundle_by_id(self, bundle_id: str) -> PartBundle | None:
+        for b in self._part_bundles:
+            if b.id == bundle_id:
+                return b
+        return None
+
+    def bundle_owner(self, member: SwitchMember) -> PartBundle | None:
+        if not isinstance(member, DrawIndexedMember):
+            return None
+        for b in self._part_bundles:
+            if any(same_member(existing, member) for existing in b.members):
+                return b
+        return None
+
+    def _next_bundle_id(self) -> str:
+        existing = {b.id for b in self._part_bundles}
+        n = 1
+        while f"b{n}" in existing:
+            n += 1
+        return f"b{n}"
+
+    def create_part_bundle(
+        self,
+        name: str,
+        members: list[DrawIndexedMember],
+    ) -> tuple[PartBundle | None, str]:
+        """将若干 DrawIndexedMember 打包为一个 PartBundle。
+
+        若所选部件全部未纳管，直接新建；若已纳管，则仅当它们在所有普通组/常显组
+        中的归属与勾选档位完全一致时，自动原地合并替换为打包件；否则拒绝并提示。
+        """
+        clean_name = name.strip()
+        if not clean_name:
+            return None, _("打包件名称不能为空。")
+        deduped: list[DrawIndexedMember] = []
+        seen_ids: set[tuple[str, ...]] = set()
+        for m in members:
+            if not isinstance(m, DrawIndexedMember):
+                return None, _("只能打包普通部位（不支持简单跳过或嵌套打包）。")
+            ident = member_identity(m)
+            if ident not in seen_ids:
+                seen_ids.add(ident)
+                deduped.append(m)
+        if len(deduped) < 2:
+            return None, _("请至少选择 2 个不同部位进行打包。")
+
+        for m in deduped:
+            if self.bundle_owner(m) is not None:
+                return None, _("部位「{label}」已属于其他打包件。").format(label=m.label)
+
+        # 检查所有部件组（含内置常显组）中的槽位与档位一致性
+        slot_signatures: list[list[tuple[int, int, tuple[int, ...]]]] = []
+        for m in deduped:
+            sig: list[tuple[int, int, tuple[int, ...]]] = []
+            for g, slot in self.iter_all_slots(self._groups):
+                idx = next((i for i, existing in enumerate(slot.members) if same_member(existing, m)), -1)
+                if idx >= 0:
+                    checked = tuple(si for si, st in enumerate(slot.stages) if idx in st)
+                    sig.append((id(g), id(slot), checked))
+            slot_signatures.append(sig)
+
+        first_sig = slot_signatures[0]
+        if any(sig != first_sig for sig in slot_signatures[1:]):
+            return None, _("所选部位当前所在切换组或勾选档位不一致，请先移出冲突组后再打包。")
+
+        bundle = PartBundle(id=self._next_bundle_id(), name=clean_name, members=deduped)
+        bm = BundleMember(bundle_id=bundle.id)
+        self._part_bundles.append(bundle)
+
+        # 原地替换所有部件组（含内置常显组）各挂载点
+        if first_sig:
+            target_slot_ids = {slot_id for _gid, slot_id, _checked in first_sig}
+            for _g, slot in self.iter_all_slots(self._groups):
+                if id(slot) not in target_slot_ids:
+                    continue
+                first_idx = next(
+                    i for i, existing in enumerate(slot.members)
+                    if member_identity(existing) in seen_ids
+                )
+                new_members: list[SwitchMember] = []
+                old_to_new: dict[int, int] = {}
+                bundle_new_idx = -1
+                for old_i, existing in enumerate(slot.members):
+                    if member_identity(existing) in seen_ids:
+                        if old_i == first_idx:
+                            bundle_new_idx = len(new_members)
+                            new_members.append(bm)
+                        old_to_new[old_i] = bundle_new_idx
+                    else:
+                        old_to_new[old_i] = len(new_members)
+                        new_members.append(existing)
+                new_stages: list[list[int]] = []
+                for stage in slot.stages:
+                    mapped: list[int] = []
+                    for old_i in stage:
+                        ni = old_to_new.get(old_i)
+                        if ni is not None and ni not in mapped:
+                            mapped.append(ni)
+                    new_stages.append(mapped)
+                slot.members = new_members
+                slot.stages = new_stages
+
+        # 若任意部件组或换色组的 condition_triggers 中监听了这些原始部位，也合并为 BundleMember
+        def _merge_triggers(triggers: list[SwitchMember]) -> list[SwitchMember]:
+            if not any(member_identity(t) in seen_ids for t in triggers):
+                return triggers
+            new_trigs: list[SwitchMember] = []
+            inserted = False
+            for t in triggers:
+                if member_identity(t) in seen_ids:
+                    if not inserted:
+                        new_trigs.append(bm)
+                        inserted = True
+                else:
+                    new_trigs.append(t)
+            return new_trigs
+
+        for root in self._groups:
+            for node in iter_groups(root):
+                if node.condition_triggers:
+                    node.condition_triggers = _merge_triggers(node.condition_triggers)
+        for cg in self.color_groups():
+            if cg.condition_triggers:
+                cg.condition_triggers = _merge_triggers(cg.condition_triggers)
+
+        self.groups_changed.emit()
+        return bundle, ""
+
+    def rename_part_bundle(self, bundle_id: str, new_name: str) -> bool:
+        clean = new_name.strip()
+        if not clean:
+            return False
+        bundle = self.bundle_by_id(bundle_id)
+        if bundle is None or bundle.name == clean:
+            return False
+        bundle.name = clean
+        self.groups_changed.emit()
+        return True
+
+    def dissolve_part_bundle(self, bundle_id: str) -> bool:
+        """解散打包件，把所有引用原地展开还原为原始 DrawIndexedMember。"""
+        bundle = self.bundle_by_id(bundle_id)
+        if bundle is None:
+            return False
+        bm = BundleMember(bundle_id=bundle_id)
+
+        # 1. 展开所有普通组挂载点
+        for _g, slot in self.iter_all_slots(self._groups):
+            if not any(same_member(m, bm) for m in slot.members):
+                continue
+            new_members: list[SwitchMember] = []
+            old_to_new_list: dict[int, list[int]] = {}
+            for old_i, existing in enumerate(slot.members):
+                if same_member(existing, bm):
+                    indices: list[int] = []
+                    for raw in bundle.members:
+                        indices.append(len(new_members))
+                        new_members.append(raw)
+                    old_to_new_list[old_i] = indices
+                else:
+                    old_to_new_list[old_i] = [len(new_members)]
+                    new_members.append(existing)
+            new_stages: list[list[int]] = []
+            for stage in slot.stages:
+                expanded_stage: list[int] = []
+                for old_i in stage:
+                    for ni in old_to_new_list.get(old_i, ()):
+                        if ni not in expanded_stage:
+                            expanded_stage.append(ni)
+                new_stages.append(expanded_stage)
+            slot.members = new_members
+            slot.stages = new_stages
+
+        # 2. 展开所有部件组和换色组的 condition_triggers
+        def _expand_triggers(triggers: list[SwitchMember]) -> list[SwitchMember]:
+            if not any(same_member(t, bm) for t in triggers):
+                return triggers
+            new_trigs: list[SwitchMember] = []
+            seen_t: set[tuple[str, ...]] = set()
+            for t in triggers:
+                items = bundle.members if same_member(t, bm) else [t]
+                for it in items:
+                    ident = member_identity(it)
+                    if ident not in seen_t:
+                        seen_t.add(ident)
+                        new_trigs.append(it)
+            return new_trigs
+
+        for root in self._groups:
+            for node in iter_groups(root):
+                if node.condition_triggers:
+                    node.condition_triggers = _expand_triggers(node.condition_triggers)
+        for cg in self.color_groups():
+            if cg.condition_triggers:
+                cg.condition_triggers = _expand_triggers(cg.condition_triggers)
+
+        self._part_bundles = [b for b in self._part_bundles if b.id != bundle_id]
+        self.groups_changed.emit()
+        return True
+
     def root_groups(self) -> list:
         roots = [*self._groups, *self.color_groups()]
         ordered = [g for g in self._root_order if any(g is candidate for candidate in roots)]
         ordered.extend(g for g in roots if not any(g is candidate for candidate in ordered))
+        # 内置常显组始终固定排在最前
+        pinned = [g for g in ordered if isinstance(g, Group) and g.is_default_fixed]
+        rest = [g for g in ordered if not (isinstance(g, Group) and g.is_default_fixed)]
+        ordered = [*pinned, *rest]
         self._root_order = ordered
         return ordered
 
     def texture_project(self) -> TextureProject:
         roots = self.root_groups()
-        self._textures.group_order = [
-            ("color:" + str(next(i for i, c in enumerate(self.color_groups()) if c is g)))
-            if isinstance(g, ColorGroup) else ("ordinary:" + str(next(i for i, c in enumerate(self._groups) if c is g)))
-            for g in roots
-        ]
+        order: list[str] = []
+        for g in roots:
+            if isinstance(g, ColorGroup):
+                order.append("color:" + str(next(i for i, c in enumerate(self.color_groups()) if c is g)))
+            else:
+                order.append("ordinary:" + str(next(i for i, c in enumerate(self._groups) if c is g)))
+        self._textures.group_order = order
         return self._textures
 
     def restore_textures(self, project: TextureProject) -> None:
@@ -167,7 +552,12 @@ class AppState(QObject):
         for key in project.group_order:
             kind, _, index = key.partition(":")
             if index.isdigit():
-                candidates = project.color_groups if kind == "color" else self._groups
+                if kind == "color":
+                    candidates = project.color_groups
+                elif kind == "ordinary":
+                    candidates = self._groups
+                else:
+                    continue
                 if int(index) < len(candidates):
                     candidate = candidates[int(index)]
                     if not any(g is candidate for g in self._root_order):
@@ -175,6 +565,10 @@ class AppState(QObject):
         self.groups_changed.emit()
 
     def move_root_group(self, source, target) -> None:
+        if (isinstance(source, Group) and source.is_default_fixed) or (
+            isinstance(target, Group) and target.is_default_fixed
+        ):
+            return
         roots = self.root_groups()
         src = next(i for i, g in enumerate(roots) if g is source)
         dst = next(i for i, g in enumerate(roots) if g is target)
@@ -291,8 +685,12 @@ class AppState(QObject):
     def used_variables(self) -> set[str]:
         from app.core.textures import restore_texture_sources, without_managed
         import re
-        used = {slot.var.casefold() for _, slot in self.iter_all_slots(self._groups)}
-        used.update(g.var.casefold() for g in self.color_groups())
+        used = {
+            slot.var.casefold()
+            for node, slot in self.iter_all_slots(self._groups)
+            if node.enable_switch and slot.var
+        }
+        used.update(g.var.casefold() for g in self.color_groups() if g.var)
         if self._doc:
             for line in without_managed(restore_texture_sources(self._doc.raw_lines)):
                 if not line.lstrip().startswith(";"):
@@ -326,11 +724,22 @@ class AppState(QObject):
         groups: list[Group],
         fixed_group: FixedGroup,
         simple_skips: list[SimpleSkipMember],
+        part_bundles: list[PartBundle] | None = None,
     ) -> None:
-        """原子恢复工程配置，只发布一次完整状态。"""
+        """原子恢复工程配置，并把旧工程 fixed_members 无损合入内置默认常显组。"""
         self._groups = list(groups)
-        self._fixed_group = fixed_group
+        dfg = self._ensure_default_fixed_group(insert_at_front=False)
+        if fixed_group.members:
+            slot0 = dfg.slots[0]
+            if not slot0.stages:
+                slot0.stages = [[]]
+            for member in fixed_group.members:
+                if not any(same_member(existing, member) for existing in slot0.members):
+                    new_idx = len(slot0.members)
+                    slot0.members.append(member)
+                    slot0.stages[0].append(new_idx)
         self._simple_skips = list(simple_skips)
+        self._part_bundles = list(part_bundles) if part_bundles is not None else []
         self._current_index = 0 if self._groups else -1
         self._current_group = self._groups[0] if self._groups else None
         self._current_slot = 0
@@ -340,6 +749,8 @@ class AppState(QObject):
 
     def remove_group(self, idx: int) -> None:
         if not (0 <= idx < len(self._groups)):
+            return
+        if self._groups[idx].is_default_fixed:
             return
 
         old_group = self._current_group
@@ -381,10 +792,12 @@ class AppState(QObject):
             self.current_group_changed.emit(self._current_index)
 
     def remove_group_with_rules(self, idx: int) -> tuple[bool, str]:
-        """删除顶层组；挂有子组时拦截。返回 (是否成功, 提示文案)。"""
+        """删除顶层组；内置常显组或挂有子组时拦截。返回 (是否成功, 提示文案)。"""
         if not (0 <= idx < len(self._groups)):
             return False, ""
         group = self._groups[idx]
+        if group.is_default_fixed:
+            return False, _("内置「常显」组不可删除。")
         if self._group_has_children(group):
             return False, _group_has_children_message(group)
         self.remove_group(idx)
@@ -395,6 +808,8 @@ class AppState(QObject):
         if old == new:
             return
         if not (0 <= old < len(self._groups) and 0 <= new < len(self._groups)):
+            return
+        if self._groups[old].is_default_fixed or self._groups[new].is_default_fixed:
             return
         current_group = self.current_group()
         item = self._groups.pop(old)
@@ -432,12 +847,12 @@ class AppState(QObject):
         return -1
 
     def set_current_group(self, idx: int) -> None:
-        was_color = self._current_color is not None
+        was_other = self._current_color is not None
         self._current_color = None
         if idx < 0 or idx >= len(self._groups):
             idx = -1
         new_group = self._groups[idx] if idx >= 0 else None
-        changed_group = was_color or new_group is not self._current_group
+        changed_group = was_other or new_group is not self._current_group
         changed_slot = self._current_slot != 0
         self._current_index = idx
         self._current_group = new_group
@@ -712,6 +1127,8 @@ class AppState(QObject):
         同一父档允许并列多个子组；只有该档仍有未被其他分支占用的成员时
         才能创建。返回新建的子组；失败返回 None。
         """
+        if not parent.enable_switch:
+            return None
         if parent_stage not in self.available_child_stages(parent, parent_slot_index):
             return None
         child = Group(
@@ -738,7 +1155,13 @@ class AppState(QObject):
     def used_keys(self) -> set[str]:
         from app.core.textures import restore_texture_sources, section_ranges, without_managed
         import re
-        used = {" ".join(key.upper().split()) for node, _slot in self.iter_all_slots(self._groups) for key in (node.key, node.back) if key}
+        used = {
+            " ".join(key.upper().split())
+            for node, _slot in self.iter_all_slots(self._groups)
+            if node.enable_switch
+            for key in (node.key, node.back)
+            if key
+        }
         used.update(" ".join(key.upper().split()) for color in self.color_groups() for key in (color.key, color.back) if key)
         lines = without_managed(restore_texture_sources(self._doc.raw_lines)) if self._doc else []
         for name, start, end in section_ranges(lines):
@@ -800,14 +1223,18 @@ class AppState(QObject):
 
     # ---- 成员归属 ----
     def fixed_group(self) -> FixedGroup:
-        return self._fixed_group
+        """过渡期兼容接口：常显成员已统一收拢至内置默认常显组，此处返回空容器避免双写。"""
+        return FixedGroup()
 
     def set_fixed_group(self, group: FixedGroup) -> None:
-        self._fixed_group = group
+        dfg = self._ensure_default_fixed_group(insert_at_front=False)
+        slot0 = dfg.slots[0]
+        slot0.members = list(group.members)
+        slot0.stages = [list(range(len(slot0.members)))]
         self.groups_changed.emit()
 
-    def member_owner(self, member: SwitchMember) -> Group | FixedGroup | None:
-        """返回成员所属的第一个组或常显组；链内重复时返回最先出现的。
+    def member_owner(self, member: SwitchMember) -> Group | None:
+        """返回成员所属的第一个部件组（含内置常显组）；链内重复时返回最先出现的。
 
         parts_pool 用它判断置灰与右键可用性。要精确定位到挂载点用
         member_position()。
@@ -815,11 +1242,6 @@ class AppState(QObject):
         for group, slot in self.iter_all_slots(self._groups):
             if any(same_member(existing, member) for existing in slot.members):
                 return group
-        if any(
-            same_member(existing, member)
-            for existing in self._fixed_group.members
-        ):
-            return self._fixed_group
         return None
 
     def member_position(self, member: SwitchMember) -> tuple[Group, StageSlot] | None:
@@ -830,20 +1252,38 @@ class AppState(QObject):
         return None
 
     def is_fixed_member(self, member: SwitchMember) -> bool:
+        dfg = self.default_fixed_group()
+        if dfg is None or not dfg.slots:
+            return False
         return any(
             same_member(existing, member)
-            for existing in self._fixed_group.members
+            for existing in dfg.slots[0].members
         )
 
     def toggle_fixed_member(self, member: SwitchMember) -> bool:
-        for index, existing in enumerate(self._fixed_group.members):
+        dfg = self._ensure_default_fixed_group(insert_at_front=False)
+        slot0 = dfg.slots[0]
+        if not slot0.stages:
+            slot0.stages = [[]]
+        for index, existing in enumerate(slot0.members):
             if same_member(existing, member):
-                del self._fixed_group.members[index]
+                del slot0.members[index]
+                slot0.stages = [
+                    [i - 1 if i > index else i for i in stage if i != index]
+                    for stage in slot0.stages
+                ]
                 self.groups_changed.emit()
                 return True
+        if isinstance(member, DrawIndexedMember) and self.bundle_owner(member) is not None:
+            return False
         if self.member_owner(member) is not None:
             return False
-        self._fixed_group.members.append(member)
+        new_idx = len(slot0.members)
+        slot0.members.append(member)
+        # 普通部件/打包件默认勾选（常显）；简单跳过 IB 默认取消勾选（始终跳过）
+        if not isinstance(member, SimpleSkipMember):
+            slot0.stages[0].append(new_idx)
+        self._sort_group_members(dfg, slot0)
         self.groups_changed.emit()
         return True
 
@@ -877,8 +1317,8 @@ class AppState(QObject):
         group: Group,
         slot: StageSlot,
     ) -> bool:
-        """成员是否能加入 (group, slot)：同链允许、跨链禁止、常显互斥。"""
-        if any(same_member(existing, member) for existing in self._fixed_group.members):
+        """成员是否能加入 (group, slot)：同链允许、跨链禁止、已打包互斥。"""
+        if isinstance(member, DrawIndexedMember) and self.bundle_owner(member) is not None:
             return False
         target_path = self.find_group_path(self._groups, group)
         if target_path is None:
@@ -914,21 +1354,18 @@ class AppState(QObject):
         """成员在当前挂载点视角是否已占用（左栏标 ✓ 并禁拖）。
 
         占用判定：
-            - 已在当前挂载点或常显 → 占用；
-            - 已在树中其他位置，且与当前挂载点不同链（跨根组/跨分支）→ 占用，
+            - 已在当前挂载点 → 占用；
+            - 已在树中其他位置（含内置常显组），且与当前挂载点不同链 → 占用，
               因为跨链互斥、不可再加入；
             - 只在同一条祖先链上（如父档勾选、同级祖先节点）→ 不算占用，
               视为候选可拖入当前子组。
         """
         slot = self.current_slot()
         group = self.current_group()
+        if isinstance(member, DrawIndexedMember) and self.bundle_owner(member) is not None:
+            return True
         if slot is not None and any(
             same_member(existing, member) for existing in slot.members
-        ):
-            return True
-        if any(
-            same_member(existing, member)
-            for existing in self._fixed_group.members
         ):
             return True
         if group is None:
@@ -968,7 +1405,7 @@ class AppState(QObject):
         return all(a is b for a, b in zip(longer, shorter))
 
     def add_member_to_current_group(self, member: SwitchMember) -> bool:
-        """把成员加入当前组当前挂载点；校验候选池与跨链互斥。"""
+        """把成员加入当前组当前挂载点；校验候选池与互斥。"""
         group = self.current_group()
         slot = self.current_slot()
         if group is None or slot is None:
@@ -983,17 +1420,27 @@ class AppState(QObject):
             return False
         if any(same_member(existing, member) for existing in slot.members):
             return False
+        new_idx = len(slot.members)
         slot.members.append(member)
         if not slot.stages:
             slot.stages.append([])
+        if not group.enable_switch:
+            # 单列显示模式：普通件/打包件默认勾选；简单跳过在无前提固定组默认不勾（始终跳过），有前提组默认勾选
+            should_check = (
+                not isinstance(member, SimpleSkipMember)
+                or group.enable_condition
+            )
+            if should_check:
+                slot.stages[0].append(new_idx)
         self._sort_group_members(group, slot)
         self.groups_changed.emit()
         return True
 
     # ---- 档位操作（只作用于当前挂载点）----
     def add_stage_to_current_slot(self) -> None:
+        g = self.current_group()
         slot = self.current_slot()
-        if slot is None:
+        if g is None or slot is None or not g.enable_switch:
             return
         slot.sync_stage_names()
         slot.stages.append([])
@@ -1002,8 +1449,9 @@ class AppState(QObject):
 
     def rename_stage(self, stage_idx: int, name: str) -> None:
         """重命名当前分表的第 stage_idx 档（空字符串表示恢复默认 '档 N'）。"""
+        g = self.current_group()
         slot = self.current_slot()
-        if slot is None or not (0 <= stage_idx < len(slot.stages)):
+        if g is None or slot is None or not g.enable_switch or not (0 <= stage_idx < len(slot.stages)):
             return
         slot.sync_stage_names()
         cleaned = name.strip()
@@ -1016,7 +1464,7 @@ class AppState(QObject):
         """在右侧复制当前分表的第 stage_idx 档，同步后方子组的 parent_stage。返回新档位索引。"""
         g = self.current_group()
         slot = self.current_slot()
-        if g is None or slot is None or not (0 <= stage_idx < len(slot.stages)):
+        if g is None or slot is None or not g.enable_switch or not (0 <= stage_idx < len(slot.stages)):
             return -1
         slot_index = self._slot_index_in(g, slot)
         slot.sync_stage_names()
@@ -1299,7 +1747,13 @@ class AppState(QObject):
         for mi in slot.stages[stage_idx]:
             if 0 <= mi < len(slot.members):
                 m = slot.members[mi]
-                label = m.name if isinstance(m, SimpleSkipMember) else (m.label or _("<未命名>"))
+                if isinstance(m, BundleMember):
+                    bundle = self.bundle_by_id(m.bundle_id)
+                    label = bundle.name if bundle is not None else m.bundle_id
+                elif isinstance(m, SimpleSkipMember):
+                    label = m.name
+                else:
+                    label = m.label or _("<未命名>")
                 # 去掉尾部 (顶点数) 让摘要更紧凑
                 short = label.rsplit(" (", 1)[0].strip() if " (" in label else label
                 names.append(short or label)
@@ -1352,13 +1806,19 @@ class AppState(QObject):
         return " › ".join(parts)
 
     def slot_condition_expr(self, group: Group, slot_idx: int) -> str:
-        """返回该分表 Key Section 的完整生效 condition 表达式。"""
+        """返回该分表 Key Section 的完整生效 condition 表达式（含路径与生效前提）。"""
+        from app.core.condition_solver import solve_group_condition, wrap_for_and
         from app.core.ini_writer import slot_path_conditions
         paths = slot_path_conditions(self._groups)
+        parts = ["$active == 1"]
         path_cond = paths.get((id(group), slot_idx), "")
         if path_cond:
-            return f"$active == 1 && {path_cond}"
-        return "$active == 1"
+            parts.append(wrap_for_and(path_cond))
+        if group.enable_condition:
+            res = solve_group_condition(group, self._groups, self._part_bundles)
+            if res.show_condition:
+                parts.append(wrap_for_and(res.show_condition))
+        return " && ".join(parts)
 
     def original_constant_vars(self) -> set[str]:
         """返回原 INI 非托管区 [Constants] 中已声明的变量名集合（小写）。"""
@@ -1380,6 +1840,8 @@ class AppState(QObject):
         raw_var: str,
     ) -> str | None:
         """校验变量语法、组内/换色组重名、原 [Constants] 冲突和 Key Section 冲突。"""
+        if isinstance(group, Group) and not group.enable_switch:
+            return None
         import re
         from app.core.ini_writer import group_key_section_conflicts
         cleaned = raw_var.strip()
@@ -1396,6 +1858,8 @@ class AppState(QObject):
             return _("变量 {var} 已在原 INI 的 [Constants] 中定义，请换一个变量名。").format(var=full_var)
         # 检查其他分表或换色组重名
         for node, s in self.iter_all_slots(self._groups):
+            if not node.enable_switch or not s.var:
+                continue
             for idx, own in enumerate(node.slots):
                 if own is s:
                     s_idx = idx
@@ -1426,6 +1890,8 @@ class AppState(QObject):
 
     def key_conflict_warning(self, group: Group | ColorGroup) -> str | None:
         """检查当前组的按键是否与其他组（不含合法的父子链同键）或原 INI Key 冲突。"""
+        if isinstance(group, Group) and not group.enable_switch:
+            return None
         keys = [
             " ".join(k.upper().split())
             for k in (group.key, group.back)
@@ -1437,13 +1903,13 @@ class AppState(QObject):
             return _("按键与反向按键不能相同。")
         key_set = set(keys)
         my_path = self.find_group_path(self._groups, group) if isinstance(group, Group) else None
-        # 检查其他普通组（排除同链父子合法复用同一按键的情况）
+        # 检查其他启用切换的普通组（排除同链父子合法复用同一按键的情况）
         for other_root in self._groups:
             stack = [other_root]
             while stack:
                 other = stack.pop()
                 stack.extend(other.children)
-                if other is group:
+                if other is group or not other.enable_switch:
                     continue
                 if my_path is not None:
                     other_path = self.find_group_path(self._groups, other)
@@ -1591,6 +2057,15 @@ class AppState(QObject):
         }
 
         def key(member: SwitchMember) -> tuple[int, int]:
+            if isinstance(member, BundleMember):
+                bundle = self.bundle_by_id(member.bundle_id)
+                if bundle and bundle.members:
+                    first = bundle.members[0]
+                    return (
+                        section_order.get(first.section, 9998),
+                        draw_order.get((first.section, first.raw_args), 9998),
+                    )
+                return 9998, 9998
             section_index = section_order.get(member.section, 9999)
             if isinstance(member, SimpleSkipMember):
                 return section_index, 9999
@@ -1643,17 +2118,9 @@ class AppState(QObject):
         old_hash = member.hash
         member.section = section
         member.hash = hash_value
-        for existing in self._fixed_group.members:
-            if (
-                isinstance(existing, SimpleSkipMember)
-                and existing is not member
-                and existing.section.casefold() == old_section.casefold()
-                and existing.hash == old_hash
-            ):
-                existing.section = section
-                existing.hash = hash_value
-        for _node, slot in self.iter_all_slots(self._groups):
-            for existing in slot.members:
+
+        def _sync_member_list(items: list[SwitchMember]) -> None:
+            for existing in items:
                 if (
                     isinstance(existing, SimpleSkipMember)
                     and existing is not member
@@ -1662,30 +2129,33 @@ class AppState(QObject):
                 ):
                     existing.section = section
                     existing.hash = hash_value
+
+        for _node, slot in self.iter_all_slots(self._groups):
+            _sync_member_list(slot.members)
+        for root in self._groups:
+            for node in iter_groups(root):
+                _sync_member_list(node.condition_triggers)
+        for cg in self.color_groups():
+            _sync_member_list(cg.condition_triggers)
         self.groups_changed.emit()
 
     def remove_simple_skip(self, member: SimpleSkipMember) -> None:
         self._simple_skips = [
             existing for existing in self._simple_skips if existing is not member
         ]
-        self._fixed_group.members = [
-            existing
-            for existing in self._fixed_group.members
-            if not (
+
+        def _is_target(existing: SwitchMember) -> bool:
+            return (
                 isinstance(existing, SimpleSkipMember)
                 and existing.section.casefold() == member.section.casefold()
                 and existing.hash == member.hash
             )
-        ]
+
         for node, slot in self.iter_all_slots(self._groups):
             old_to_new: dict[int, int] = {}
             kept = []
             for old_index, existing in enumerate(slot.members):
-                if (
-                    isinstance(existing, SimpleSkipMember)
-                    and existing.section.casefold() == member.section.casefold()
-                    and existing.hash == member.hash
-                ):
+                if _is_target(existing):
                     continue
                 old_to_new[old_index] = len(kept)
                 kept.append(existing)
@@ -1694,6 +2164,13 @@ class AppState(QObject):
                 [old_to_new[index] for index in stage if index in old_to_new]
                 for stage in slot.stages
             ]
+        for root in self._groups:
+            for node in iter_groups(root):
+                if node.condition_triggers:
+                    node.condition_triggers = [t for t in node.condition_triggers if not _is_target(t)]
+        for cg in self.color_groups():
+            if cg.condition_triggers:
+                cg.condition_triggers = [t for t in cg.condition_triggers if not _is_target(t)]
         self.groups_changed.emit()
 
     def next_simple_skip_section(self) -> str:

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from app.models.group import LinkMode, SwitchMember
+
 
 @dataclass
 class TextureResource:
@@ -48,6 +50,9 @@ class ColorGroup:
     back: str = ""
     slots: list[str] = field(default_factory=list)
     stages: list[dict[str, str]] = field(default_factory=lambda: [{}])
+    enable_condition: bool = False
+    condition_mode: LinkMode = "any"
+    condition_triggers: list[SwitchMember] = field(default_factory=list)
 
     def resource_at(self, slot_id: str, stage: int) -> str:
         return self.stages[stage].get(slot_id, self.stages[0][slot_id])

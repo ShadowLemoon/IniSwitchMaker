@@ -241,10 +241,41 @@ def activation_condition(raw_lines: list[str]) -> str:
     raise ValueError("无法确定换色 Key 的激活来源：需要唯一声明并在匹配节赋值为 1 的 $active / $activeN 变量")
 
 
-def render_slot_texture(slot: TextureSlot, group: ColorGroup, source: TextureSource | None = None) -> list[str]:
+def render_slot_texture(
+    slot: TextureSlot,
+    group: ColorGroup,
+    source: TextureSource | None = None,
+    condition_result=None,
+) -> list[str]:
     source = source or slot.sources[0]
     indent = ""  # 调用方按原位置缩进，绝不搬动外层上下文。
     target = source.target + " = " + ("ref " if source.ref else "")
+
+    # 启用生效前提且条件非恒真时，前提不满足需回退原贴图
+    if condition_result is not None and not condition_result.always_true:
+        lines: list[str] = []
+        if not source.commented:
+            lines.append(indent + target + source.resource)
+        if condition_result.always_false or not condition_result.show_condition:
+            if not lines:
+                lines.append(indent + "; " + target + source.resource)
+            return lines
+        from app.core.condition_solver import wrap_for_and
+
+        cond = condition_result.show_condition
+        if len(group.stages) <= 1:
+            lines.append(f"if {cond}")
+            lines.append("    " + target + group.stages[0][slot.id])
+            lines.append("endif")
+            return lines
+        wrapped = wrap_for_and(cond)
+        for stage_idx in range(len(group.stages)):
+            keyword = "if" if stage_idx == 0 else "elif"
+            lines.append(f"{keyword} {wrapped} && {group.var} == {stage_idx}")
+            lines.append("    " + target + group.resource_at(slot.id, stage_idx))
+        lines.append("endif")
+        return lines
+
     lines = [indent + target + group.stages[0][slot.id]]
     explicit = [(n, stage[slot.id]) for n, stage in enumerate(group.stages[1:], 1) if slot.id in stage]
     for k, (stage, resource) in enumerate(explicit):
@@ -270,7 +301,13 @@ def protect_external_resources(raw_lines: list[str], registered: list[TextureRes
     return forced
 
 
-def apply_texture_groups(lines: list[str], groups: list[ColorGroup], registered: list[TextureResource], forced_resources: set[str] | None = None) -> list[str]:
+def apply_texture_groups(
+    lines: list[str],
+    groups: list[ColorGroup],
+    registered: list[TextureResource],
+    forced_resources: set[str] | None = None,
+    color_conditions: dict[int, object] | None = None,
+) -> list[str]:
     slots, source_resources = scan_textures(lines)
     by_slot = {slot.id: slot for slot in slots}
     resources = {r.name.casefold(): r for r in source_resources}
@@ -286,6 +323,7 @@ def apply_texture_groups(lines: list[str], groups: list[ColorGroup], registered:
     used_resources: set[str] = set(forced_resources or ())
     used_resources.update(r.name.casefold() for r in registered if not r.registered)
     for group in groups:
+        cond_res = (color_conditions or {}).get(id(group))
         if not re.fullmatch(r"\$\w+", group.var) or not group.key.strip() or any("\n" in value or "\r" in value or "[" in value or "]" in value for value in (group.key, group.back)):
             raise ValueError("换色组变量或按键格式无效：" + group.name)
         if not group.stages or set(group.stages[0]) != set(group.slots):
@@ -315,12 +353,28 @@ def apply_texture_groups(lines: list[str], groups: list[ColorGroup], registered:
                     original = lines[source.start:end]
                     block = [source_marker(original)]
                     if n == 0:
-                        block += managed_texture_block(identity, [lines[source.start], "hash = " + identity.split(":", 1)[1], *render_slot_texture(slot, group)])
+                        block += managed_texture_block(
+                            identity,
+                            [
+                                lines[source.start],
+                                "hash = " + identity.split(":", 1)[1],
+                                *render_slot_texture(slot, group, condition_result=cond_res),
+                            ],
+                        )
                     replacements[source.start] = (end, block)
                 else:
                     original = lines[source.line]
                     indent = original[:len(original) - len(original.lstrip())]
-                    block = [source_marker([original]), *managed_texture_block(identity, [indent + text for text in render_slot_texture(slot, group, source)])]
+                    block = [
+                        source_marker([original]),
+                        *managed_texture_block(
+                            identity,
+                            [
+                                indent + text
+                                for text in render_slot_texture(slot, group, source, condition_result=cond_res)
+                            ],
+                        ),
+                    ]
                     replacements[source.line] = (source.line + 1, block)
     out = []
     index = 0

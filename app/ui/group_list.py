@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
     QListWidgetItem,
+    QSizePolicy,
     QStyle,
     QVBoxLayout,
     QWidget,
@@ -39,6 +40,7 @@ from qfluentwidgets import (
     themeColor,
 )
 
+from app.core.condition_solver import solve_condition_spec, solve_group_condition
 from app.core.ini_writer import group_key_section_conflicts
 from app.i18n.core import _
 from app.i18n.retranslatable import RetranslatableMixin
@@ -251,7 +253,7 @@ class _GroupTreeDelegate(ListItemDelegate):
             painter.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter, pill_text)
             right_cursor = pill_rect.left() - 6
 
-        # 左侧可选类型徽标（换色）
+        # 左侧可选类型徽标（换色 / 联动 / 常显 / 固定）
         title_left = top_rect.left()
         if data.tag_badge:
             tag_font = QFont(option.font)
@@ -265,8 +267,18 @@ class _GroupTreeDelegate(ListItemDelegate):
                 tag_w,
                 tag_h,
             )
-            tag_bg = QColor(124, 92, 255, 55) if dark else QColor(124, 92, 255, 30)
-            tag_fg = QColor("#C8B8FF") if dark else QColor("#5636C7")
+            if entry.kind == "color":
+                tag_bg = QColor(124, 92, 255, 55) if dark else QColor(124, 92, 255, 30)
+                tag_fg = QColor("#C8B8FF") if dark else QColor("#5636C7")
+            elif isinstance(entry.group, Group) and entry.group.is_default_fixed:
+                tag_bg = QColor(34, 197, 94, 50) if dark else QColor(34, 197, 94, 28)
+                tag_fg = QColor("#86EFAC") if dark else QColor("#15803D")
+            elif isinstance(entry.group, Group) and entry.group.enable_condition and not entry.group.enable_switch:
+                tag_bg = QColor(14, 165, 233, 55) if dark else QColor(14, 165, 233, 30)
+                tag_fg = QColor("#7DD3FC") if dark else QColor("#0369A1")
+            else:
+                tag_bg = QColor(148, 163, 184, 50) if dark else QColor(100, 116, 139, 26)
+                tag_fg = QColor("#CBD5E1") if dark else QColor("#475569")
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(tag_bg)
             painter.drawRoundedRect(tag_rect, 4, 4)
@@ -350,10 +362,14 @@ class GroupList(QWidget, RetranslatableMixin):
         action_bar = QHBoxLayout()
         action_bar.setSpacing(6)
         self.btn_new = PushButton(FluentIcon.ADD, "")
+        self.btn_new.setMinimumWidth(0)
+        self.btn_new.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.btn_new.clicked.connect(self._show_new_menu)
         action_bar.addWidget(self.btn_new, 1)
 
         self.btn_new_child = PushButton(FluentIcon.ADD_TO, "")
+        self.btn_new_child.setMinimumWidth(0)
+        self.btn_new_child.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.btn_new_child.setEnabled(False)
         self.btn_new_child.clicked.connect(self._on_new_child)
         action_bar.addWidget(self.btn_new_child, 1)
@@ -376,6 +392,8 @@ class GroupList(QWidget, RetranslatableMixin):
         root.addWidget(self.list, 1)
 
         self.btn_delete = PushButton(FluentIcon.DELETE, "")
+        self.btn_delete.setMinimumWidth(0)
+        self.btn_delete.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.btn_delete.setEnabled(False)
         self.btn_delete.clicked.connect(self._on_delete)
         root.addWidget(self.btn_delete)
@@ -485,7 +503,7 @@ class GroupList(QWidget, RetranslatableMixin):
     # ------ 新建与编辑 ------
     def _show_new_menu(self) -> None:
         menu = RoundMenu(parent=self)
-        ordinary = Action(FluentIcon.ADD, _("普通切换组"))
+        ordinary = Action(FluentIcon.ADD, _("部件组"))
         ordinary.triggered.connect(self._on_new)
         color = Action(FluentIcon.PALETTE, _("换色组"))
         color.triggered.connect(self._on_new_color)
@@ -573,6 +591,8 @@ class GroupList(QWidget, RetranslatableMixin):
         if entry.kind == "branch" and isinstance(entry.group, Group) and entry.slot_idx is not None:
             self._state.set_current_group_ref(entry.group, entry.slot_idx)
             self._edit_branch_var(entry.group, entry.slot_idx)
+        elif isinstance(entry.group, Group) and (entry.group.is_default_fixed or not entry.group.enable_switch):
+            self._state.set_current_group_ref(entry.group)
         else:
             self._edit_current_group()
 
@@ -596,6 +616,10 @@ class GroupList(QWidget, RetranslatableMixin):
             menu.addAction(edit)
             menu.addAction(delete)
             menu.exec(self.list.viewport().mapToGlobal(pos), ani=True)
+            return
+
+        if group.is_default_fixed:
+            self._state.set_current_group_ref(group)
             return
 
         if entry.kind == "branch" and entry.slot_idx is not None:
@@ -622,28 +646,29 @@ class GroupList(QWidget, RetranslatableMixin):
         is_child = parent_info is not None
 
         menu = RoundMenu(parent=self.list)
-        edit_label = (
-            _("编辑共享属性（组名/按键/反向键）…")
-            if is_child and len(group.slots) > 1
-            else _("编辑属性（组名/变量/按键/反向键）…")
-        )
-        act_edit = Action(FluentIcon.EDIT, edit_label)
-        act_edit.triggered.connect(self._edit_current_group)
-        menu.addAction(act_edit)
+        if group.enable_switch:
+            edit_label = (
+                _("编辑共享属性（组名/按键/反向键）…")
+                if is_child and len(group.slots) > 1
+                else _("编辑属性（组名/变量/按键/反向键）…")
+            )
+            act_edit = Action(FluentIcon.EDIT, edit_label)
+            act_edit.triggered.connect(self._edit_current_group)
+            menu.addAction(act_edit)
 
-        act_new_child = Action(FluentIcon.ADD_TO, _("新建子组…"))
-        cur_slot_idx = self._state.current_slot_index() if self._state.current_group() is group else 0
-        act_new_child.setEnabled(bool(self._state.available_child_stages(group, cur_slot_idx)))
-        act_new_child.triggered.connect(self._new_child_for(group, cur_slot_idx))
-        menu.addAction(act_new_child)
+            act_new_child = Action(FluentIcon.ADD_TO, _("新建子组…"))
+            cur_slot_idx = self._state.current_slot_index() if self._state.current_group() is group else 0
+            act_new_child.setEnabled(bool(self._state.available_child_stages(group, cur_slot_idx)))
+            act_new_child.triggered.connect(self._new_child_for(group, cur_slot_idx))
+            menu.addAction(act_new_child)
 
-        if is_child:
-            act_add_slot = Action(FluentIcon.ADD, _("扩展到其他上级档位…"))
-            act_add_slot.setEnabled(bool(self._state.available_mount_targets_for_child(group)))
-            act_add_slot.triggered.connect(lambda: self._add_slot_for(group))
-            menu.addAction(act_add_slot)
+            if is_child:
+                act_add_slot = Action(FluentIcon.ADD, _("扩展到其他上级档位…"))
+                act_add_slot.setEnabled(bool(self._state.available_mount_targets_for_child(group)))
+                act_add_slot.triggered.connect(lambda: self._add_slot_for(group))
+                menu.addAction(act_add_slot)
 
-        menu.addSeparator()
+            menu.addSeparator()
         delete_label = _("删除整个子组") if is_child else _("删除")
         act_delete = Action(FluentIcon.DELETE, delete_label)
         act_delete.triggered.connect(self._delete_for(group))
@@ -805,7 +830,7 @@ class GroupList(QWidget, RetranslatableMixin):
                 self._state.remove_color_group(color)
             return
         g = self._state.current_group()
-        if g is None:
+        if g is None or g.is_default_fixed:
             return
         parent = self._state.parent_of(g)
         if parent is not None:
@@ -869,6 +894,11 @@ class GroupList(QWidget, RetranslatableMixin):
 
         source_group = source_entry.group
         dest_group = dest_entry.group
+        if (isinstance(source_group, Group) and source_group.is_default_fixed) or (
+            isinstance(dest_group, Group) and dest_group.is_default_fixed
+        ):
+            self._refresh()
+            return
         parent = (
             None
             if isinstance(source_group, ColorGroup)
@@ -925,6 +955,14 @@ class GroupList(QWidget, RetranslatableMixin):
         self._update_action_states()
 
     # ------ 展示文案构建 ------
+    @staticmethod
+    def _cond_mode_short(mode: str) -> str:
+        return {
+            "any": _("任意"),
+            "all": _("全部"),
+            "none": _("均不"),
+        }.get(mode, mode)
+
     def _build_paint_data(
         self,
         entry: _RowEntry,
@@ -932,23 +970,37 @@ class GroupList(QWidget, RetranslatableMixin):
         orig_vars: set[str],
     ) -> _RowPaintData:
         group = entry.group
+
         if isinstance(group, ColorGroup):
+            conflict_parts: list[str] = []
             conflict_sec = conflicts.get((id(group), 0))
-            conflict_text = (
-                _("将生成重复 Section：[{section}]").format(section=conflict_sec)
-                if conflict_sec
-                else (
-                    _("变量 {var} 与原 INI [Constants] 冲突").format(var=group.var)
-                    if group.var.casefold() in orig_vars
-                    else ""
+            if conflict_sec:
+                conflict_parts.append(_("将生成重复 Section：[{section}]").format(section=conflict_sec))
+            elif group.var.casefold() in orig_vars:
+                conflict_parts.append(_("变量 {var} 与原 INI [Constants] 冲突").format(var=group.var))
+            cond_part = ""
+            if group.enable_condition:
+                solved = solve_condition_spec(
+                    group.condition_mode,
+                    group.condition_triggers,
+                    self._state.groups(),
+                    self._state.part_bundles(),
                 )
-            )
+                cond_part = _(" · 前提: {mode}({n})").format(
+                    mode=self._cond_mode_short(group.condition_mode),
+                    n=len(group.condition_triggers),
+                )
+                if solved.has_cycle:
+                    conflict_parts.append(_("检测到循环依赖"))
+                elif solved.missing_triggers:
+                    conflict_parts.append(_("存在 {n} 项失效依赖").format(n=len(solved.missing_triggers)))
             back_part = _(" · back {back}").format(back=group.back) if group.back else ""
-            subtitle = _("{var}{back} · {stages} 档 · {slots} 槽").format(
+            subtitle = _("{var}{back} · {stages} 档 · {slots} 槽{cond}").format(
                 var=group.var or _("(无变量)"),
                 back=back_part,
                 stages=len(group.stages),
                 slots=len(group.slots),
+                cond=cond_part,
             )
             return _RowPaintData(
                 entry=entry,
@@ -956,7 +1008,7 @@ class GroupList(QWidget, RetranslatableMixin):
                 subtitle=subtitle,
                 key_badge=group.key,
                 tag_badge=_("换色"),
-                conflict_text=conflict_text,
+                conflict_text="\n".join(conflict_parts),
             )
 
         assert isinstance(group, Group)
@@ -989,11 +1041,14 @@ class GroupList(QWidget, RetranslatableMixin):
                 conflict_text=conflict_text,
             )
 
-        # 普通组行（根组 / 单分表子组 / 多分表子组头）
+        # 部件组行（内置常显 / 纯条件联动 / 固定显示跳过 / 普通切换 / 子组）
         conflict_names = {
             name for (gid, _sidx), name in conflicts.items() if gid == id(group)
         }
-        var_conflicts = [s.var for s in group.slots if s.var and s.var.casefold() in orig_vars]
+        var_conflicts = [
+            s.var for s in group.slots
+            if group.enable_switch and s.var and s.var.casefold() in orig_vars
+        ]
         conflict_parts: list[str] = []
         if conflict_names:
             conflict_parts.append(
@@ -1007,31 +1062,87 @@ class GroupList(QWidget, RetranslatableMixin):
                     vars="、".join(var_conflicts)
                 )
             )
+        cond_part = ""
+        if group.enable_condition:
+            solved = solve_group_condition(
+                group, self._state.groups(), self._state.part_bundles()
+            )
+            cond_part = _("前提: {mode}({n})").format(
+                mode=self._cond_mode_short(group.condition_mode),
+                n=len(group.condition_triggers),
+            )
+            if solved.has_cycle:
+                conflict_parts.append(_("检测到循环依赖"))
+            elif solved.missing_triggers:
+                conflict_parts.append(
+                    _("存在 {n} 项失效依赖").format(n=len(solved.missing_triggers))
+                )
         conflict_text = "\n".join(conflict_parts)
+
+        if group.is_default_fixed:
+            slot = group.slots[0] if group.slots else None
+            total = len(slot.members) if slot else 0
+            checked = len(slot.stages[0]) if (slot and slot.stages) else 0
+            subtitle = _("固定显示/跳过 · {checked}/{total} 显示").format(
+                checked=checked, total=total
+            ) if total else _("固定显示/跳过 · 0 部位")
+            return _RowPaintData(
+                entry=entry,
+                title=group.name,
+                subtitle=subtitle,
+                key_badge="",
+                tag_badge=_("常显"),
+                conflict_text=conflict_text,
+            )
+
+        if not group.enable_switch:
+            slot = group.slots[0] if group.slots else None
+            total = len(slot.members) if slot else 0
+            if group.enable_condition:
+                subtitle = _("仅{cond} · {members} 部位").format(
+                    cond=cond_part,
+                    members=total,
+                )
+                tag = _("联动")
+            else:
+                subtitle = _("固定显示/跳过 · {members} 部位").format(members=total)
+                tag = _("固定")
+            return _RowPaintData(
+                entry=entry,
+                title=group.name,
+                subtitle=subtitle,
+                key_badge="",
+                tag_badge=tag,
+                conflict_text=conflict_text,
+            )
 
         is_child = self._state.parent_of(group) is not None
         back_part = _(" · back {back}").format(back=group.back) if group.back else ""
+        cond_suffix = f" · {cond_part}" if cond_part else ""
         if is_child and len(group.slots) > 1:
-            subtitle = _("共享按键{back} · {n} 个分表").format(
+            subtitle = _("共享按键{back} · {n} 个分表{cond}").format(
                 back=back_part,
                 n=len(group.slots),
+                cond=cond_suffix,
             )
         elif is_child and len(group.slots) == 1:
             slot = group.slots[0]
             mount_lbl = self._state.slot_mount_short_label(group, 0)
-            subtitle = _("当 {mount} · {var} · {stages} 档 · {members} 部位").format(
+            subtitle = _("当 {mount} · {var} · {stages} 档 · {members} 部位{cond}").format(
                 mount=mount_lbl,
                 var=slot.var or _("(无变量)"),
                 stages=len(slot.stages),
                 members=len(slot.members),
+                cond=cond_suffix,
             )
         else:
             slot = group.slots[0] if group.slots else None
-            subtitle = _("{var}{back} · {stages} 档 · {members} 部位").format(
+            subtitle = _("{var}{back} · {stages} 档 · {members} 部位{cond}").format(
                 var=(slot.var if slot and slot.var else _("(无变量)")),
                 back=back_part,
                 stages=len(slot.stages) if slot else 0,
                 members=len(slot.members) if slot else 0,
+                cond=cond_suffix,
             )
         return _RowPaintData(
             entry=entry,
@@ -1045,14 +1156,15 @@ class GroupList(QWidget, RetranslatableMixin):
     def _update_action_states(self) -> None:
         selected = self._state.selected_group()
         color = self._state.current_color_group()
-        self.btn_delete.setEnabled(selected is not None)
+        is_default_fixed = isinstance(selected, Group) and selected.is_default_fixed
+        self.btn_delete.setEnabled(selected is not None and not is_default_fixed)
         self.btn_new_child.setVisible(color is None)
         if color is not None:
             return
         g = self._state.current_group()
-        if g is None:
+        if g is None or not g.enable_switch:
             self.btn_new_child.setEnabled(False)
-            self.btn_new_child.setToolTip(_("请先选择一个普通切换组"))
+            self.btn_new_child.setToolTip(_("请先选择一个启用按键切换的部件组"))
             return
         avail = self._state.available_child_stages(g, self._state.current_slot_index())
         self.btn_new_child.setEnabled(bool(avail))
@@ -1079,7 +1191,7 @@ class GroupList(QWidget, RetranslatableMixin):
             paint_data = self._build_paint_data(entry, conflicts, orig_vars)
             item = QListWidgetItem(f"{paint_data.title} · {paint_data.subtitle}")
             item.setData(_ROW_META_ROLE, paint_data)
-            if entry.kind == "branch":
+            if entry.kind == "branch" or (isinstance(entry.group, Group) and entry.group.is_default_fixed):
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsDragEnabled)
             tooltip_lines = [paint_data.title, paint_data.subtitle]
             if paint_data.key_badge:
