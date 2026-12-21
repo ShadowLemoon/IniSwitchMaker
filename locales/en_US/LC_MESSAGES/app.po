@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: IniSwitchMaker 0.1.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-09 13:30+0800\n"
+"POT-Creation-Date: 2026-12-21 15:32+0800\n"
 "PO-Revision-Date: 2026-06-19 00:00+0800\n"
 "Last-Translator: \n"
 "Language: en_US\n"
@@ -18,46 +18,50 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.18.0\n"
 
-#: app/ui/color_matrix.py:116
+#: app/ui/color_matrix.py:127
 msgid "默认档可改图；其他档未单独选图时沿用默认。"
-msgstr "Default stage can be changed; other stages inherit Default unless overridden."
+msgstr ""
+"Default stage can be changed; other stages inherit Default unless "
+"overridden."
 
-#: app/ui/color_matrix.py:117 app/ui/stage_matrix.py:391
+#: app/ui/color_matrix.py:128 app/ui/stage_matrix.py:486
 msgid "添加档位"
 msgstr "Add Stage"
 
-#: app/ui/color_matrix.py:118
+#: app/ui/color_matrix.py:129
 msgid "从左侧拖入贴图槽，或右键加入。"
 msgstr "Drag texture slots from the left, or right-click to add."
 
-#: app/ui/color_matrix.py:140 app/ui/color_matrix.py:262
+#: app/ui/color_matrix.py:151 app/ui/color_matrix.py:273
 msgid "默认"
 msgstr "Default"
 
-#: app/ui/color_matrix.py:140 app/ui/color_matrix.py:262 app/ui/group_list.py:1150
-#: app/ui/stage_matrix.py:1711 app/ui/state.py:1292
+#: app/ui/color_matrix.py:151 app/ui/color_matrix.py:273
+#: app/ui/group_list.py:1262 app/ui/merge_page.py:1621
+#: app/ui/merge_page.py:1904 app/ui/stage_matrix.py:1943 app/ui/state.py:1740
 #, python-brace-format
 msgid "档 {n}"
 msgstr "Stage {n}"
 
-#: app/ui/color_matrix.py:159
+#: app/ui/color_matrix.py:170
 msgid "失效槽："
 msgstr "Invalid Slot: "
 
-#: app/ui/color_matrix.py:162
+#: app/ui/color_matrix.py:173
 #, python-brace-format
 msgid ""
 "源 INI 中已找不到该贴图槽：{id}\n"
 "可右键移出本组，或在源 INI 恢复该槽后重新读取来源。"
 msgstr ""
 "Texture slot not found in source INI: {id}\n"
-"Right-click to remove it from this group, or restore it in the source INI and reload sources."
+"Right-click to remove it from this group, or restore it in the source INI"
+" and reload sources."
 
-#: app/ui/color_matrix.py:168
+#: app/ui/color_matrix.py:179
 msgid " · 来源变化（移出重加确认）"
 msgstr " · Source Changed (Remove & Re-add to Confirm)"
 
-#: app/ui/color_matrix.py:173
+#: app/ui/color_matrix.py:184
 msgid ""
 "该贴图槽在源 INI 中的原始来源已变化。\n"
 "请右键移出本组后重新加入，以确认最新来源。"
@@ -65,306 +69,327 @@ msgstr ""
 "The original source of this texture slot has changed in the source INI.\n"
 "Right-click to remove it and re-add to confirm the latest source."
 
-#: app/ui/color_matrix.py:188
+#: app/ui/color_matrix.py:199
 #, python-brace-format
 msgid "沿用默认 ({name})"
 msgstr "Inherit ({name})"
 
-#: app/ui/color_matrix.py:188
+#: app/ui/color_matrix.py:199
 msgid "沿用默认"
 msgstr "Inherit Default"
 
-#: app/ui/color_matrix.py:190
+#: app/ui/color_matrix.py:201
 msgid "显式选择"
 msgstr "Explicit Selection"
 
-#: app/ui/color_matrix.py:190
+#: app/ui/color_matrix.py:201
 msgid "沿用当前默认"
 msgstr "Inheriting Default"
 
-#: app/ui/color_matrix.py:192
+#: app/ui/color_matrix.py:203
 #, python-brace-format
 msgid "生效资源：{name}"
 msgstr "Effective Resource: {name}"
 
-#: app/ui/color_matrix.py:192
+#: app/ui/color_matrix.py:203
 msgid "（空）"
 msgstr "(Empty)"
 
-#: app/ui/color_matrix.py:195
+#: app/ui/color_matrix.py:206
 msgid " · 声明缺失"
 msgstr " · Missing Declaration"
 
-#: app/ui/color_matrix.py:197
+#: app/ui/color_matrix.py:208
 msgid "状态：资源声明缺失（源 INI 与工程资源库均未定义该 Resource）"
-msgstr "Status: Resource declaration missing (not defined in source INI or project library)"
+msgstr ""
+"Status: Resource declaration missing (not defined in source INI or "
+"project library)"
 
-#: app/ui/color_matrix.py:198
+#: app/ui/color_matrix.py:209
 msgid "提示：点击重新选图，或在资源管理中补登记。"
 msgstr "Tip: Click to choose another texture, or register it in Resource Manager."
 
-#: app/ui/color_matrix.py:200
+#: app/ui/color_matrix.py:211
 #, python-brace-format
 msgid "相对路径：{path}"
 msgstr "Relative Path: {path}"
 
-#: app/ui/color_matrix.py:207
+#: app/ui/color_matrix.py:218
 msgid " · 文件未见"
 msgstr " · File Missing"
 
-#: app/ui/color_matrix.py:209
+#: app/ui/color_matrix.py:220
 msgid "状态：文件未见（磁盘路径不存在，但仍可保留配置）"
 msgstr "Status: File missing on disk (configuration is still kept)"
 
-#: app/ui/color_matrix.py:213 app/ui/resource_manager.py:95
+#: app/ui/color_matrix.py:224 app/ui/resource_manager.py:95
 msgid "暂不能预览"
 msgstr "Preview Unavailable"
 
-#: app/ui/color_matrix.py:214
+#: app/ui/color_matrix.py:225
 #, python-brace-format
 msgid "预览异常：{error}"
 msgstr "Preview Error: {error}"
 
-#: app/ui/color_matrix.py:215
+#: app/ui/color_matrix.py:226
 msgid "提示：无法预览不影响引用与写回。"
 msgstr "Tip: Preview failure does not affect references or INI writeback."
 
-#: app/ui/color_matrix.py:217
+#: app/ui/color_matrix.py:228
 msgid "提示：随第 0 列默认档同步变化；点击可为本档单独选图。"
-msgstr "Tip: Follows column 0 (Default); click to pick a dedicated texture for this stage."
+msgstr ""
+"Tip: Follows column 0 (Default); click to pick a dedicated texture for "
+"this stage."
 
-#: app/ui/color_matrix.py:273
+#: app/ui/color_matrix.py:284
 msgid "改默认图"
 msgstr "Change Default Texture"
 
-#: app/ui/color_matrix.py:273 app/ui/resource_manager.py:682
+#: app/ui/color_matrix.py:284 app/ui/resource_manager.py:682
 msgid "选择资源"
 msgstr "Choose Resource"
 
-#: app/ui/color_matrix.py:277 app/ui/resource_manager.py:706
+#: app/ui/color_matrix.py:288 app/ui/resource_manager.py:706
 msgid "改为沿用默认"
 msgstr "Reset to Inherit Default"
 
-#: app/ui/color_matrix.py:292
+#: app/ui/color_matrix.py:303
 msgid "移出本组"
 msgstr "Remove from Group"
 
-#: app/ui/color_matrix.py:296
+#: app/ui/color_matrix.py:307
 msgid "移出贴图槽"
 msgstr "Remove Texture Slot"
 
-#: app/ui/color_matrix.py:297
+#: app/ui/color_matrix.py:308
 msgid "将移除该槽所有档位配置，保存后恢复接管前来源。不删除图片或源资源。"
 msgstr ""
-"All stage settings for this slot will be removed, and its original source will be restored on "
-"save. Image files and source resources will not be deleted."
+"All stage settings for this slot will be removed, and its original source"
+" will be restored on save. Image files and source resources will not be "
+"deleted."
 
-#: app/ui/color_matrix.py:300
+#: app/ui/color_matrix.py:311
 msgid "移出"
 msgstr "Remove"
 
-#: app/ui/color_matrix.py:301 app/ui/color_matrix.py:347 app/ui/editor_page.py:613
-#: app/ui/editor_page.py:1023 app/ui/group_edit_dialog.py:91 app/ui/group_list.py:726
-#: app/ui/group_list.py:822 app/ui/group_list.py:1158 app/ui/group_list.py:1199
-#: app/ui/group_list.py:1230 app/ui/group_meta_bar.py:112 app/ui/merge_page.py:110
-#: app/ui/merge_page.py:714 app/ui/merge_page.py:908 app/ui/merge_page.py:949 app/ui/merge_page.py:1005
-#: app/ui/parts_pool.py:780 app/ui/project_history_dialog.py:301 app/ui/resource_manager.py:460
-#: app/ui/resource_manager.py:707 app/ui/resource_manager.py:931 app/ui/simple_skip_dialog.py:117
-#: app/ui/stage_matrix.py:697 app/ui/stage_matrix.py:919 app/ui/stage_matrix.py:1046
-#: app/ui/stage_matrix.py:1059 app/ui/stage_matrix.py:1689 app/ui/stage_matrix.py:1717
-#: app/ui/texture_pool.py:57 app/ui/texture_pool.py:73
+#: app/ui/color_matrix.py:312 app/ui/color_matrix.py:358
+#: app/ui/editor_page.py:655 app/ui/editor_page.py:1113
+#: app/ui/group_edit_dialog.py:91 app/ui/group_list.py:751
+#: app/ui/group_list.py:847 app/ui/group_list.py:1270 app/ui/group_list.py:1311
+#: app/ui/group_list.py:1342 app/ui/group_meta_bar.py:136
+#: app/ui/group_meta_bar.py:272 app/ui/merge_page.py:392
+#: app/ui/merge_page.py:1242 app/ui/merge_page.py:2215
+#: app/ui/merge_page.py:2247 app/ui/merge_page.py:2283
+#: app/ui/merge_page.py:2337 app/ui/parts_pool.py:259 app/ui/parts_pool.py:309
+#: app/ui/parts_pool.py:1138 app/ui/parts_pool.py:1275
+#: app/ui/project_history_dialog.py:301 app/ui/resource_manager.py:460
+#: app/ui/resource_manager.py:707 app/ui/resource_manager.py:931
+#: app/ui/simple_skip_dialog.py:117 app/ui/stage_matrix.py:830
+#: app/ui/stage_matrix.py:1058 app/ui/stage_matrix.py:1196
+#: app/ui/stage_matrix.py:1209 app/ui/stage_matrix.py:1921
+#: app/ui/stage_matrix.py:1949 app/ui/texture_pool.py:57
+#: app/ui/texture_pool.py:73
 msgid "取消"
 msgstr "Cancel"
 
-#: app/ui/color_matrix.py:331 app/ui/stage_matrix.py:978
+#: app/ui/color_matrix.py:342 app/ui/stage_matrix.py:1128
 msgid "左移"
 msgstr "Move Left"
 
-#: app/ui/color_matrix.py:332 app/ui/stage_matrix.py:981
+#: app/ui/color_matrix.py:343 app/ui/stage_matrix.py:1131
 msgid "右移"
 msgstr "Move Right"
 
-#: app/ui/color_matrix.py:338
+#: app/ui/color_matrix.py:349
 msgid "删除此档"
 msgstr "Delete Stage"
 
-#: app/ui/color_matrix.py:342 app/ui/stage_matrix.py:984
+#: app/ui/color_matrix.py:353 app/ui/stage_matrix.py:1134
 msgid "删除档位"
 msgstr "Delete Stage"
 
-#: app/ui/color_matrix.py:343
+#: app/ui/color_matrix.py:354
 #, python-brace-format
 msgid "将删除档 {n} 的全部换色选择。"
 msgstr "All color selections in Stage {n} will be deleted."
 
-#: app/ui/color_matrix.py:346 app/ui/group_list.py:647 app/ui/group_list.py:821
-#: app/ui/parts_pool.py:779 app/ui/parts_pool.py:811 app/ui/project_history_dialog.py:151
-#: app/ui/project_history_dialog.py:300 app/ui/stage_matrix.py:1045 app/ui/stage_matrix.py:1058
+#: app/ui/color_matrix.py:357 app/ui/group_list.py:672 app/ui/group_list.py:846
+#: app/ui/parts_pool.py:1274 app/ui/parts_pool.py:1306
+#: app/ui/project_history_dialog.py:151 app/ui/project_history_dialog.py:300
+#: app/ui/stage_matrix.py:1195 app/ui/stage_matrix.py:1208
 msgid "删除"
 msgstr "Delete"
 
-#: app/ui/editor_page.py:392
+#: app/ui/editor_page.py:416
 #, python-brace-format
 msgid "INI 预览 - {suffix}"
 msgstr "INI Preview - {suffix}"
 
-#: app/ui/editor_page.py:392
+#: app/ui/editor_page.py:416
 msgid "INI 预览"
 msgstr "INI Preview"
 
-#: app/ui/editor_page.py:483
+#: app/ui/editor_page.py:507
 msgid "● 保存"
 msgstr "● Save"
 
-#: app/ui/editor_page.py:484
+#: app/ui/editor_page.py:508
 msgid "有尚未写回源 INI 的更改（工程已自动暂存）；按 Ctrl+S 保存写回"
-msgstr "Unsaved changes pending writeback to source INI (project auto-saved); press Ctrl+S to save"
+msgstr ""
+"Unsaved changes pending writeback to source INI (project auto-saved); "
+"press Ctrl+S to save"
 
-#: app/ui/editor_page.py:486
+#: app/ui/editor_page.py:510
 msgid "保存"
 msgstr "Save"
 
-#: app/ui/editor_page.py:487
+#: app/ui/editor_page.py:511
 msgid "将当前配置写回源 INI 并自动创建回滚点（Ctrl+S）"
-msgstr "Write current configuration back to source INI with an automatic rollback point (Ctrl+S)"
+msgstr ""
+"Write current configuration back to source INI with an automatic rollback"
+" point (Ctrl+S)"
 
-#: app/ui/editor_page.py:492
+#: app/ui/editor_page.py:516
 msgid "（未加载 ini）"
 msgstr "(No INI Loaded)"
 
-#: app/ui/editor_page.py:502
+#: app/ui/editor_page.py:526
 msgid "打开 ini"
 msgstr "Open INI"
 
-#: app/ui/editor_page.py:503
+#: app/ui/editor_page.py:527
 msgid "打开 3DMigoto INI 文件（Ctrl+O）"
 msgstr "Open 3DMigoto INI File (Ctrl+O)"
 
-#: app/ui/editor_page.py:505 app/ui/editor_page.py:516 app/ui/project_history_dialog.py:147
+#: app/ui/editor_page.py:529 app/ui/editor_page.py:540
+#: app/ui/project_history_dialog.py:147
 msgid "工程历史"
 msgstr "Project History"
 
-#: app/ui/editor_page.py:506 app/ui/rollback_history_dialog.py:172
+#: app/ui/editor_page.py:530 app/ui/rollback_history_dialog.py:172
 msgid "回滚历史"
 msgstr "Rollback History"
 
-#: app/ui/editor_page.py:507 app/ui/resource_manager.py:682
+#: app/ui/editor_page.py:531 app/ui/resource_manager.py:682
 msgid "资源管理"
 msgstr "Resources"
 
-#: app/ui/editor_page.py:508
+#: app/ui/editor_page.py:532
 msgid "游戏："
 msgstr "Game:"
 
-#: app/ui/editor_page.py:513
+#: app/ui/editor_page.py:537
 msgid "开始编辑 3DMigoto INI 切换组"
 msgstr "Start Editing 3DMigoto INI Switch Groups"
 
-#: app/ui/editor_page.py:514
+#: app/ui/editor_page.py:538
 msgid "将 .ini 文件拖入此窗口，或点击下方按钮选择要编辑的模组 INI。"
 msgstr "Drop an .ini file into this window, or click below to choose a mod INI."
 
-#: app/ui/editor_page.py:515
+#: app/ui/editor_page.py:539
 msgid "打开 INI 文件"
 msgstr "Open INI File"
 
-#: app/ui/editor_page.py:517
+#: app/ui/editor_page.py:541
 msgid "支持多层嵌套子组与分表、简单跳过 IB、独立贴图换色，保存前自动创建回滚点。"
 msgstr ""
-"Supports multi-level nested sub-groups & split tables, Simple Skip IB, and standalone texture "
-"color-swaps, with automatic pre-save rollback points."
+"Supports multi-level nested sub-groups & split tables, Simple Skip IB, "
+"and standalone texture color-swaps, with automatic pre-save rollback "
+"points."
 
-#: app/ui/editor_page.py:518
+#: app/ui/editor_page.py:542
 msgid "INI 预览已弹出到独立窗口"
 msgstr "INI preview is popped out in a separate window"
 
-#: app/ui/editor_page.py:519
+#: app/ui/editor_page.py:543
 msgid "显示窗口"
 msgstr "Show Window"
 
-#: app/ui/editor_page.py:520 app/ui/preview_panel.py:170
+#: app/ui/editor_page.py:544 app/ui/preview_panel.py:170
 msgid "收回主界面"
 msgstr "Dock Back"
 
-#: app/ui/editor_page.py:542
+#: app/ui/editor_page.py:566
 msgid "读取来源失败"
 msgstr "Failed to Reload Sources"
 
-#: app/ui/editor_page.py:546 app/ui/texture_pool.py:173
+#: app/ui/editor_page.py:570 app/ui/texture_pool.py:184
 msgid "重新读取来源"
 msgstr "Reload Sources"
 
-#: app/ui/editor_page.py:546
+#: app/ui/editor_page.py:570
 msgid "读取磁盘最新 INI，不写回文件。保留换色配置；来源变化的槽须移出重加确认，失效槽须修复或移出。普通部位变化将执行迁移。"
 msgstr ""
-"Reload the latest INI from disk without writing back. Color configs are kept; changed slots must "
-"be removed and re-added, and invalid slots fixed or removed. Part changes will trigger migration."
+"Reload the latest INI from disk without writing back. Color configs are "
+"kept; changed slots must be removed and re-added, and invalid slots fixed"
+" or removed. Part changes will trigger migration."
 
-#: app/ui/editor_page.py:548
+#: app/ui/editor_page.py:578
 msgid "取消刷新"
 msgstr "Refresh Cancelled"
 
-#: app/ui/editor_page.py:576
+#: app/ui/editor_page.py:618
 msgid "选择 ini 文件"
 msgstr "Select INI File"
 
-#: app/ui/editor_page.py:576 app/ui/project_history_dialog.py:271
+#: app/ui/editor_page.py:618 app/ui/project_history_dialog.py:271
 msgid "ini 文件 (*.ini);;所有文件 (*.*)"
 msgstr "INI Files (*.ini);;All Files (*.*)"
 
-#: app/ui/editor_page.py:592
+#: app/ui/editor_page.py:634
 msgid "未加载 ini"
 msgstr "No INI Loaded"
 
-#: app/ui/editor_page.py:593
+#: app/ui/editor_page.py:635
 msgid "请先打开一个 ini。"
 msgstr "Please open an INI file first."
 
-#: app/ui/editor_page.py:608
+#: app/ui/editor_page.py:650 app/ui/merge_page.py:2282
 msgid "确认恢复"
 msgstr "Confirm Restore"
 
-#: app/ui/editor_page.py:609
+#: app/ui/editor_page.py:651
 msgid ""
 "将用选中的历史版本覆盖当前 ini。\n"
 "恢复前会自动保存当前版本，因此可以撤销。"
 msgstr ""
 "The current INI will be overwritten with the selected rollback version.\n"
-"The current file will be saved as a rollback point first, so this can be undone."
+"The current file will be saved as a rollback point first, so this can be "
+"undone."
 
-#: app/ui/editor_page.py:612
+#: app/ui/editor_page.py:654
 msgid "恢复"
 msgstr "Restore"
 
-#: app/ui/editor_page.py:622
+#: app/ui/editor_page.py:664
 msgid "恢复失败"
 msgstr "Restore Failed"
 
-#: app/ui/editor_page.py:742
+#: app/ui/editor_page.py:798
 msgid "保存前校验失败"
 msgstr "Pre-save Validation Failed"
 
-#: app/ui/editor_page.py:767
+#: app/ui/editor_page.py:833
 msgid "取消保存"
 msgstr "Save Cancelled"
 
-#: app/ui/editor_page.py:793
+#: app/ui/editor_page.py:863
 msgid "生成失败"
 msgstr "Generation Failed"
 
-#: app/ui/editor_page.py:806
+#: app/ui/editor_page.py:876
 msgid "创建回滚点失败"
 msgstr "Failed to Create Rollback Point"
 
-#: app/ui/editor_page.py:833
+#: app/ui/editor_page.py:903
 msgid "保存失败"
 msgstr "Save Failed"
 
-#: app/ui/editor_page.py:846
+#: app/ui/editor_page.py:916
 msgid "已保存，但刷新内存快照失败"
 msgstr "Saved, but Snapshot Refresh Failed"
 
-#: app/ui/editor_page.py:847
+#: app/ui/editor_page.py:917
 #, python-brace-format
 msgid ""
 "文件已写入且回滚点已创建，请重新打开 ini。\n"
@@ -373,12 +398,12 @@ msgstr ""
 "The file was written and rollback point created. Please reopen the INI.\n"
 "{error}"
 
-#: app/ui/editor_page.py:883
+#: app/ui/editor_page.py:956
 #, python-brace-format
 msgid "{name}（回滚点：{rollback}）"
 msgstr "{name} (Rollback: {rollback})"
 
-#: app/ui/editor_page.py:888
+#: app/ui/editor_page.py:961
 #, python-brace-format
 msgid ""
 "\n"
@@ -387,77 +412,83 @@ msgstr ""
 "\n"
 "Migrated before save: {kept} kept, {removed} removed."
 
-#: app/ui/editor_page.py:893
+#: app/ui/editor_page.py:966
 msgid "已保存"
 msgstr "Saved"
 
-#: app/ui/editor_page.py:919
+#: app/ui/editor_page.py:992
 msgid "检测到 ini 已移动"
 msgstr "Moved INI Detected"
 
-#: app/ui/editor_page.py:920
+#: app/ui/editor_page.py:993
 #, python-brace-format
 msgid ""
 "以下工程的源 ini 已不存在，但部位指纹与当前文件一致。选择要迁移到当前路径的工程，配置和回滚点都会保留；迁移完成后旧路径下的工程记录会清理。\n"
 "\n"
 "当前：{p}"
 msgstr ""
-"The following project(s) match this file's part fingerprint, while their original INI path no "
-"longer exists. Choose a project to relocate here (settings and rollbacks are preserved, and the "
-"old entry will be cleaned up).\n"
+"The following project(s) match this file's part fingerprint, while their "
+"original INI path no longer exists. Choose a project to relocate here "
+"(settings and rollbacks are preserved, and the old entry will be cleaned "
+"up).\n"
 "\n"
 "Current: {p}"
 
-#: app/ui/editor_page.py:928
+#: app/ui/editor_page.py:1001
 msgid "迁移"
 msgstr "Relocate"
 
-#: app/ui/editor_page.py:929
+#: app/ui/editor_page.py:1002
 msgid "不迁移"
 msgstr "Skip"
 
-#: app/ui/editor_page.py:937
+#: app/ui/editor_page.py:1010
 msgid "工程迁移失败"
 msgstr "Project Relocation Failed"
 
-#: app/ui/editor_page.py:942 app/ui/project_history_dialog.py:284
+#: app/ui/editor_page.py:1015 app/ui/project_history_dialog.py:284
 msgid "工程已迁移"
 msgstr "Project Relocated"
 
-#: app/ui/editor_page.py:952
+#: app/ui/editor_page.py:1025
 msgid "打开失败"
 msgstr "Failed to Open"
 
-#: app/ui/editor_page.py:965
+#: app/ui/editor_page.py:1038
 msgid "贴图工程读取失败"
 msgstr "Failed to Load Texture Project"
 
-#: app/ui/editor_page.py:998 app/ui/migration_dialog.py:322
+#: app/ui/editor_page.py:1045
+#, fuzzy
+msgid "工程读取失败"
+msgstr "Failed to Load Texture Project"
+
+#: app/ui/editor_page.py:1086 app/ui/migration_dialog.py:322
 msgid "取消打开"
 msgstr "Open Cancelled"
 
-#: app/ui/editor_page.py:1014
+#: app/ui/editor_page.py:1104
 msgid "检测到切换逻辑"
 msgstr "Switch Logic Detected"
 
-#: app/ui/editor_page.py:1016
+#: app/ui/editor_page.py:1106
 #, python-brace-format
 msgid ""
 "此 ini 似乎已含切换逻辑：{kn} 个 [Key*] 节、{vn} 个用户变量。\n"
 "\n"
 "继续打开会以「原始视角」展示——if 分支内的部位已按 (section, raw_args) 去重，每个 drawindexed 只显示一次。"
 msgstr ""
-"This INI appears to contain existing switch logic: {kn} [Key*] section(s) and {vn} user "
-"variable(s).\n"
+"This INI appears to contain existing switch logic: {kn} [Key*] section(s)"
+" and {vn} user variable(s).\n"
 "\n"
-"Opening continues in raw view — duplicate drawindexed calls across if-branches are deduplicated "
-"by (section, raw_args)."
+"Opening continues in raw view — duplicate drawindexed calls across if-"
+"branches are deduplicated by (section, raw_args)."
 
-#: app/ui/editor_page.py:1022
+#: app/ui/editor_page.py:1112
 msgid "继续打开"
 msgstr "Continue Opening"
 
-#: app/ui/editor_page.py:1064
+#: app/ui/editor_page.py:1158
 #, python-brace-format
 msgid ""
 "\n"
@@ -466,20 +497,20 @@ msgstr ""
 "\n"
 "...and {n} more"
 
-#: app/ui/editor_page.py:1068
+#: app/ui/editor_page.py:1162
 msgid "解析警告"
 msgstr "Parser Warnings"
 
-#: app/ui/editor_page.py:1077
+#: app/ui/editor_page.py:1171
 msgid "迁移完成"
 msgstr "Migration Complete"
 
-#: app/ui/editor_page.py:1078
+#: app/ui/editor_page.py:1172
 #, python-brace-format
 msgid "保留 {kept} 个成员，移除 {removed} 个成员。"
 msgstr "{kept} member(s) kept, {removed} removed."
 
-#: app/ui/editor_page.py:1088
+#: app/ui/editor_page.py:1182
 msgid "已加载"
 msgstr "Loaded"
 
@@ -487,7 +518,7 @@ msgstr "Loaded"
 msgid "编辑切换组"
 msgstr "Edit Switch Group"
 
-#: app/ui/group_edit_dialog.py:35 app/ui/group_meta_bar.py:276
+#: app/ui/group_edit_dialog.py:35 app/ui/group_meta_bar.py:439
 msgid "分组名"
 msgstr "Group Name"
 
@@ -499,373 +530,567 @@ msgstr "Variable name (without $)"
 msgid "按键，例如 VK_RIGHT / VK_F1 / VK_RBUTTON"
 msgstr "Key, e.g. VK_RIGHT / VK_F1 / VK_RBUTTON"
 
-#: app/ui/group_edit_dialog.py:50 app/ui/group_meta_bar.py:280
+#: app/ui/group_edit_dialog.py:50 app/ui/group_meta_bar.py:443
+#: app/ui/merge_page.py:921
 msgid "选择常用按键或直接录制"
 msgstr "Pick a common key or record one"
 
-#: app/ui/group_edit_dialog.py:68 app/ui/group_meta_bar.py:278
+#: app/ui/group_edit_dialog.py:68 app/ui/group_meta_bar.py:441
 msgid "可选，例如 VK_LEFT"
 msgstr "Optional, e.g. VK_LEFT"
 
-#: app/ui/group_edit_dialog.py:71 app/ui/group_meta_bar.py:281
+#: app/ui/group_edit_dialog.py:71 app/ui/group_meta_bar.py:444
+#: app/ui/merge_page.py:922
 msgid "选择或录制反向按键"
 msgstr "Pick or record back key"
 
-#: app/ui/group_edit_dialog.py:83 app/ui/group_meta_bar.py:273
+#: app/ui/group_edit_dialog.py:83 app/ui/group_meta_bar.py:436
 msgid "分组名："
 msgstr "Group Name:"
 
-#: app/ui/group_edit_dialog.py:84 app/ui/group_meta_bar.py:275 app/ui/group_meta_bar.py:346
+#: app/ui/group_edit_dialog.py:84 app/ui/group_meta_bar.py:438
+#: app/ui/group_meta_bar.py:565
 msgid "变量："
 msgstr "Variable:"
 
-#: app/ui/group_edit_dialog.py:85 app/ui/group_meta_bar.py:345
+#: app/ui/group_edit_dialog.py:85 app/ui/group_meta_bar.py:564
 msgid "按键："
 msgstr "Key:"
 
-#: app/ui/group_edit_dialog.py:86 app/ui/group_meta_bar.py:274
+#: app/ui/group_edit_dialog.py:86 app/ui/group_meta_bar.py:437
 msgid "反向按键："
 msgstr "Back Key:"
 
-#: app/ui/group_edit_dialog.py:90 app/ui/group_list.py:1229 app/ui/simple_skip_dialog.py:116
-#: app/ui/stage_matrix.py:1688 app/ui/stage_matrix.py:1716 app/ui/texture_pool.py:72
+#: app/ui/group_edit_dialog.py:90 app/ui/group_list.py:1341
+#: app/ui/group_meta_bar.py:271 app/ui/parts_pool.py:308
+#: app/ui/simple_skip_dialog.py:116 app/ui/stage_matrix.py:1920
+#: app/ui/stage_matrix.py:1948 app/ui/texture_pool.py:72
 msgid "确定"
 msgstr "OK"
 
-#: app/ui/group_list.py:384
+#: app/ui/group_list.py:402
 msgid "切换组"
 msgstr "Switch Groups"
 
-#: app/ui/group_list.py:385
+#: app/ui/group_list.py:403
 msgid "新建分组"
 msgstr "New Group"
 
-#: app/ui/group_list.py:386
+#: app/ui/group_list.py:404
 msgid "新建子组"
 msgstr "New Sub-group"
 
-#: app/ui/group_list.py:387
+#: app/ui/group_list.py:405
 msgid "删除当前组"
 msgstr "Delete Current Group"
 
-#: app/ui/group_list.py:488
-msgid "普通切换组"
-msgstr "Switch Group"
+#: app/ui/group_list.py:506
+msgid "部件组"
+msgstr ""
 
-#: app/ui/group_list.py:490
+#: app/ui/group_list.py:508
 msgid "换色组"
 msgstr "Color Group"
 
-#: app/ui/group_list.py:503
+#: app/ui/group_list.py:521
 #, python-brace-format
 msgid "换色 {n}"
 msgstr "Color {n}"
 
-#: app/ui/group_list.py:513 app/ui/group_list.py:515
+#: app/ui/group_list.py:531 app/ui/group_list.py:533
 #, python-brace-format
 msgid "分组 {n}"
 msgstr "Group {n}"
 
-#: app/ui/group_list.py:533 app/ui/group_list.py:562 app/ui/stage_matrix.py:1008
+#: app/ui/group_list.py:551 app/ui/group_list.py:580
+#: app/ui/stage_matrix.py:1158
 msgid "无法新建子组"
 msgstr "Cannot Create Sub-group"
 
-#: app/ui/group_list.py:534
+#: app/ui/group_list.py:552
 msgid "当前切换表没有仍含未使用部位的档位，请先在档位中勾选部位。"
-msgstr "No stage in this table has unused checked parts. Check parts in a stage first."
+msgstr ""
+"No stage in this table has unused checked parts. Check parts in a stage "
+"first."
 
-#: app/ui/group_list.py:563
+#: app/ui/group_list.py:581
 msgid "选中的档位不满足创建子组的条件。"
 msgstr "The selected stage cannot host a new sub-group."
 
-#: app/ui/group_list.py:592
+#: app/ui/group_list.py:612
 msgid "编辑换色组"
 msgstr "Edit Color Group"
 
-#: app/ui/group_list.py:594 app/ui/group_list.py:797
+#: app/ui/group_list.py:614 app/ui/group_list.py:822
 msgid "删除换色组"
 msgstr "Delete Color Group"
 
-#: app/ui/group_list.py:605
+#: app/ui/group_list.py:629
 msgid "编辑本表变量…"
 msgstr "Edit Table Variable…"
 
-#: app/ui/group_list.py:607
+#: app/ui/group_list.py:631
 msgid "在此分表下新建下一级子组…"
 msgstr "New Nested Sub-group Here…"
 
-#: app/ui/group_list.py:610 app/ui/stage_matrix.py:397 app/ui/stage_matrix.py:646
+#: app/ui/group_list.py:634 app/ui/stage_matrix.py:492
+#: app/ui/stage_matrix.py:779
 msgid "移除此分表"
 msgstr "Remove Split Table"
 
-#: app/ui/group_list.py:626
+#: app/ui/group_list.py:651
 msgid "编辑共享属性（组名/按键/反向键）…"
 msgstr "Edit Shared Properties (Name/Key/Back)…"
 
-#: app/ui/group_list.py:628
+#: app/ui/group_list.py:653
 msgid "编辑属性（组名/变量/按键/反向键）…"
 msgstr "Edit Properties (Name/Var/Key/Back)…"
 
-#: app/ui/group_list.py:634
+#: app/ui/group_list.py:659
 msgid "新建子组…"
 msgstr "New Sub-group…"
 
-#: app/ui/group_list.py:641
+#: app/ui/group_list.py:666
 msgid "扩展到其他上级档位…"
 msgstr "Extend to Another Parent Stage…"
 
-#: app/ui/group_list.py:647
+#: app/ui/group_list.py:672
 msgid "删除整个子组"
 msgstr "Delete Entire Sub-group"
 
-#: app/ui/group_list.py:668 app/ui/stage_matrix.py:720
+#: app/ui/group_list.py:693 app/ui/stage_matrix.py:853
 msgid "无法扩展到其他上级档位"
 msgstr "Cannot Extend to Another Parent Stage"
 
-#: app/ui/group_list.py:669 app/ui/stage_matrix.py:721
+#: app/ui/group_list.py:694 app/ui/stage_matrix.py:854
 msgid "上级组中没有既含未使用部位、又尚未创建分表的档位。"
 msgstr "No unmounted parent stage still has unused checked parts."
 
-#: app/ui/group_list.py:682 app/ui/stage_matrix.py:734
+#: app/ui/group_list.py:707 app/ui/stage_matrix.py:867
 #, python-brace-format
 msgid "{stage}（可用 {free}/{total} 部位）"
 msgstr "{stage} ({free}/{total} parts free)"
 
-#: app/ui/group_list.py:718 app/ui/stage_matrix.py:689
+#: app/ui/group_list.py:743 app/ui/stage_matrix.py:822
 msgid "确认移除此分表"
 msgstr "Confirm Remove Split Table"
 
-#: app/ui/group_list.py:719 app/ui/stage_matrix.py:690
+#: app/ui/group_list.py:744 app/ui/stage_matrix.py:823
 #, python-brace-format
 msgid ""
 "将移除「{name}」在「{mount}」下的分表配置（含其档位勾选）。\n"
 "不会影响「{name}」在其他上级档位下的分表。"
 msgstr ""
-"This will remove the split table of \"{name}\" under \"{mount}\" (including its stage checks).\n"
+"This will remove the split table of \"{name}\" under \"{mount}\" "
+"(including its stage checks).\n"
 "Other split tables of \"{name}\" will not be affected."
 
-#: app/ui/group_list.py:725 app/ui/resource_manager.py:930 app/ui/stage_matrix.py:696
-#: app/ui/stage_matrix.py:918
+#: app/ui/group_list.py:750 app/ui/resource_manager.py:930
+#: app/ui/stage_matrix.py:829 app/ui/stage_matrix.py:1057
 msgid "移除"
 msgstr "Remove"
 
-#: app/ui/group_list.py:733 app/ui/stage_matrix.py:703
+#: app/ui/group_list.py:758 app/ui/stage_matrix.py:836
 msgid "无法移除此分表"
 msgstr "Cannot Remove Split Table"
 
-#: app/ui/group_list.py:756
+#: app/ui/group_list.py:781
 #, python-brace-format
 msgid "当前分表变量（{mount}）："
 msgstr "Table Variable ({mount}):"
 
-#: app/ui/group_list.py:798
+#: app/ui/group_list.py:823
 #, python-brace-format
 msgid "将移除 {slots} 个槽、{stages} 个档位的配置。保存后恢复接管前来源；不删除图片。"
 msgstr ""
-"This will remove {slots} slot(s) across {stages} stage(s). Original sources will be restored on "
-"save; image files will not be deleted."
+"This will remove {slots} slot(s) across {stages} stage(s). Original "
+"sources will be restored on save; image files will not be deleted."
 
-#: app/ui/group_list.py:814
+#: app/ui/group_list.py:839
 msgid "确认删除子组"
 msgstr "Confirm Delete Sub-group"
 
-#: app/ui/group_list.py:815
+#: app/ui/group_list.py:840
 #, python-brace-format
 msgid "将删除子组「{name}」及其全部 {n} 个分表配置。"
 msgstr "This will delete sub-group \"{name}\" and all {n} of its split table(s)."
 
-#: app/ui/group_list.py:830
+#: app/ui/group_list.py:855
 msgid "无法删除"
 msgstr "Cannot Delete"
 
-#: app/ui/group_list.py:938 app/ui/group_list.py:969 app/ui/group_list.py:1000 app/ui/state.py:1424
+#: app/ui/group_list.py:961
+msgid "任意"
+msgstr ""
+
+#: app/ui/group_list.py:962 app/ui/merge_page.py:908 app/ui/parts_pool.py:554
+#: app/ui/resource_manager.py:688
+msgid "全部"
+msgstr "All"
+
+#: app/ui/group_list.py:963
+msgid "均不"
+msgstr ""
+
+#: app/ui/group_list.py:978 app/ui/group_list.py:1021 app/ui/group_list.py:1055
+#: app/ui/state.py:1888
 #, python-brace-format
 msgid "将生成重复 Section：[{section}]"
 msgstr "Duplicate generated section: [{section}]"
 
-#: app/ui/group_list.py:941 app/ui/group_list.py:972
+#: app/ui/group_list.py:980 app/ui/group_list.py:1024
 #, python-brace-format
 msgid "变量 {var} 与原 INI [Constants] 冲突"
 msgstr "Variable {var} conflicts with [Constants] in source INI"
 
-#: app/ui/group_list.py:946 app/ui/group_list.py:1013
+#: app/ui/group_list.py:989
+#, python-brace-format
+msgid " · 前提: {mode}({n})"
+msgstr ""
+
+#: app/ui/group_list.py:994 app/ui/group_list.py:1075
+msgid "检测到循环依赖"
+msgstr ""
+
+#: app/ui/group_list.py:996 app/ui/group_list.py:1078
+#, python-brace-format
+msgid "存在 {n} 项失效依赖"
+msgstr ""
+
+#: app/ui/group_list.py:997 app/ui/group_list.py:1120
 #, python-brace-format
 msgid " · back {back}"
 msgstr " · back {back}"
 
-#: app/ui/group_list.py:947
-#, python-brace-format
-msgid "{var}{back} · {stages} 档 · {slots} 槽"
+#: app/ui/group_list.py:998
+#, fuzzy, python-brace-format
+msgid "{var}{back} · {stages} 档 · {slots} 槽{cond}"
 msgstr "{var}{back} · {stages} stg · {slots} slots"
 
-#: app/ui/group_list.py:948 app/ui/group_list.py:979 app/ui/group_list.py:1024
-#: app/ui/group_list.py:1031
+#: app/ui/group_list.py:999 app/ui/group_list.py:1031 app/ui/group_list.py:1133
+#: app/ui/group_list.py:1141
 msgid "(无变量)"
 msgstr "(No Var)"
 
-#: app/ui/group_list.py:958
+#: app/ui/group_list.py:1010
 msgid "换色"
 msgstr "Color"
 
-#: app/ui/group_list.py:977
+#: app/ui/group_list.py:1029
 #, python-brace-format
 msgid "当 {mount}"
 msgstr "When {mount}"
 
-#: app/ui/group_list.py:978
+#: app/ui/group_list.py:1030
 #, python-brace-format
 msgid "{var} · {stages} 档 · {members} 部位"
 msgstr "{var} · {stages} stg · {members} parts"
 
-#: app/ui/group_list.py:1006
+#: app/ui/group_list.py:1061
 #, python-brace-format
 msgid "变量与原 INI [Constants] 冲突：{vars}"
 msgstr "Variables conflict with source INI [Constants]: {vars}"
 
-#: app/ui/group_list.py:1015
+#: app/ui/group_list.py:1070
 #, python-brace-format
-msgid "共享按键{back} · {n} 个分表"
+msgid "前提: {mode}({n})"
+msgstr ""
+
+#: app/ui/group_list.py:1086
+#, python-brace-format
+msgid "固定显示/跳过 · {checked}/{total} 显示"
+msgstr ""
+
+#: app/ui/group_list.py:1088
+msgid "固定显示/跳过 · 0 部位"
+msgstr ""
+
+#: app/ui/group_list.py:1094 app/ui/migration_dialog.py:53
+#: app/ui/parts_pool.py:574 app/ui/parts_pool.py:740 app/ui/state.py:109
+#: app/ui/state.py:186
+msgid "常显"
+msgstr "Always Shown"
+
+#: app/ui/group_list.py:1102
+#, fuzzy, python-brace-format
+msgid "仅{cond} · {members} 部位"
+msgstr "{var} · {stages} stg · {members} parts"
+
+#: app/ui/group_list.py:1106
+#, fuzzy
+msgid "联动"
+msgstr "Bundled"
+
+#: app/ui/group_list.py:1108
+#, python-brace-format
+msgid "固定显示/跳过 · {members} 部位"
+msgstr ""
+
+#: app/ui/group_list.py:1109
+msgid "固定"
+msgstr ""
+
+#: app/ui/group_list.py:1123
+#, fuzzy, python-brace-format
+msgid "共享按键{back} · {n} 个分表{cond}"
 msgstr "Shared Key{back} · {n} tables"
 
-#: app/ui/group_list.py:1022
-#, python-brace-format
-msgid "当 {mount} · {var} · {stages} 档 · {members} 部位"
+#: app/ui/group_list.py:1131
+#, fuzzy, python-brace-format
+msgid "当 {mount} · {var} · {stages} 档 · {members} 部位{cond}"
 msgstr "When {mount} · {var} · {stages} stg · {members} parts"
 
-#: app/ui/group_list.py:1030
-#, python-brace-format
-msgid "{var}{back} · {stages} 档 · {members} 部位"
+#: app/ui/group_list.py:1140
+#, fuzzy, python-brace-format
+msgid "{var}{back} · {stages} 档 · {members} 部位{cond}"
 msgstr "{var}{back} · {stages} stg · {members} parts"
 
-#: app/ui/group_list.py:1055
-msgid "请先选择一个普通切换组"
+#: app/ui/group_list.py:1167
+#, fuzzy
+msgid "请先选择一个启用按键切换的部件组"
 msgstr "Select a switch group first"
 
-#: app/ui/group_list.py:1060
+#: app/ui/group_list.py:1172
 msgid "在当前组的已有档位下创建二级子切换组"
 msgstr "Create a nested sub-group under a stage of the current group"
 
-#: app/ui/group_list.py:1063
+#: app/ui/group_list.py:1175
 msgid "当前切换表没有仍含未使用部位的档位，请先勾选至少一个部位到档位中"
 msgstr "No stage has unused parts yet; check at least one part in a stage first"
 
-#: app/ui/group_list.py:1086
+#: app/ui/group_list.py:1198
 #, python-brace-format
 msgid "按键：{key}"
 msgstr "Key: {key}"
 
-#: app/ui/group_list.py:1137
+#: app/ui/group_list.py:1249
 #, python-brace-format
 msgid "在「{name}」的哪个档位下新建子组？"
 msgstr "Under which stage of \"{name}\" should the sub-group be created?"
 
-#: app/ui/group_list.py:1141
+#: app/ui/group_list.py:1253
 msgid "子组只能从所选上级档位已勾选且未被其他子组占用的部位中进行切换。"
 msgstr ""
-"A sub-group can only switch parts checked in the chosen parent stage and not taken by sibling "
-"sub-groups."
+"A sub-group can only switch parts checked in the chosen parent stage and "
+"not taken by sibling sub-groups."
 
-#: app/ui/group_list.py:1157
+#: app/ui/group_list.py:1269
 msgid "创建子组"
 msgstr "Create Sub-group"
 
-#: app/ui/group_list.py:1183
+#: app/ui/group_list.py:1295
 #, python-brace-format
 msgid "扩展到「{name}」的其他档位"
 msgstr "Extend to Another Stage of \"{name}\""
 
-#: app/ui/group_list.py:1187
+#: app/ui/group_list.py:1299
 msgid "新分表将与当前子组共享按键，但拥有独立的变量和档位配置。"
-msgstr "The new split table shares the sub-group's key, with its own independent variable and stages."
+msgstr ""
+"The new split table shares the sub-group's key, with its own independent "
+"variable and stages."
 
-#: app/ui/group_list.py:1198
+#: app/ui/group_list.py:1310
 msgid "添加分表"
 msgstr "Add Split Table"
 
-#: app/ui/group_list.py:1217
+#: app/ui/group_list.py:1329
 #, python-brace-format
 msgid "编辑分表变量 · {name}"
 msgstr "Edit Table Variable · {name}"
 
-#: app/ui/group_list.py:1221
+#: app/ui/group_list.py:1333
 #, python-brace-format
 msgid "适用上级档位：{mount}（不含 $ 前缀，保存时自动补 $）"
 msgstr "Parent stage: {mount} (without $ prefix; $ is added automatically)"
 
-#: app/ui/group_list.py:1227
+#: app/ui/group_list.py:1339
 msgid "例如 leg1"
 msgstr "e.g. leg1"
 
-#: app/ui/group_meta_bar.py:96
+#: app/ui/group_meta_bar.py:120
 msgid "录制切换按键"
 msgstr "Record Switch Key"
 
-#: app/ui/group_meta_bar.py:99
+#: app/ui/group_meta_bar.py:123
 msgid "请直接按下键盘按键（支持 Ctrl / Alt / Shift 组合），或点击下方区域按鼠标中/右键。"
 msgstr ""
-"Press a keyboard key (Ctrl / Alt / Shift combinations supported), or middle/right-click the area "
-"below."
+"Press a keyboard key (Ctrl / Alt / Shift combinations supported), or "
+"middle/right-click the area below."
 
-#: app/ui/group_meta_bar.py:103
+#: app/ui/group_meta_bar.py:127
 msgid "等待按键输入…"
 msgstr "Waiting for key input…"
 
-#: app/ui/group_meta_bar.py:110
+#: app/ui/group_meta_bar.py:134
 msgid "使用此按键"
 msgstr "Use Key"
 
-#: app/ui/group_meta_bar.py:157
+#: app/ui/group_meta_bar.py:181
 msgid "按下键盘录制…"
 msgstr "Record Key Press…"
 
-#: app/ui/group_meta_bar.py:169
+#: app/ui/group_meta_bar.py:193
 msgid "方向键"
 msgstr "Arrow Keys"
 
-#: app/ui/group_meta_bar.py:170
+#: app/ui/group_meta_bar.py:194
 msgid "功能键 F1-F12"
 msgstr "Function Keys F1–F12"
 
-#: app/ui/group_meta_bar.py:171
+#: app/ui/group_meta_bar.py:195
 msgid "导航与翻页"
 msgstr "Navigation & Paging"
 
-#: app/ui/group_meta_bar.py:172
+#: app/ui/group_meta_bar.py:196
 msgid "鼠标按键"
 msgstr "Mouse Buttons"
 
-#: app/ui/group_meta_bar.py:184
+#: app/ui/group_meta_bar.py:208
 msgid "清空反向按键"
 msgstr "Clear Back Key"
 
-#: app/ui/group_meta_bar.py:277
+#: app/ui/group_meta_bar.py:219 app/ui/stage_matrix.py:1042
+#: app/ui/stage_matrix.py:1768 app/ui/stage_matrix.py:1809
+#, fuzzy, python-brace-format
+msgid "[打包] {name}（{n}）"
+msgstr "{name} ({count})"
+
+#: app/ui/group_meta_bar.py:222
+#, fuzzy, python-brace-format
+msgid "[简单跳过] {name}"
+msgstr "{name} ({count})"
+
+#: app/ui/group_meta_bar.py:240
+msgid "选择生效前提触发源"
+msgstr ""
+
+#: app/ui/group_meta_bar.py:243
+msgid "勾选此组需要监听的部件、打包件或简单跳过项；已自动排除本组及下游依赖组以防止循环依赖。"
+msgstr ""
+
+#: app/ui/group_meta_bar.py:267
+msgid "暂无可监听的部件（请先将部件加入其他切换组）"
+msgstr ""
+
+#: app/ui/group_meta_bar.py:278
+#, python-brace-format
+msgid "{label}（已失效/不可用）"
+msgstr ""
+
+#: app/ui/group_meta_bar.py:440
 msgid "VK_RIGHT 等"
 msgstr "e.g. VK_RIGHT"
 
-#: app/ui/group_meta_bar.py:279
+#: app/ui/group_meta_bar.py:442
 msgid "不含 $，如 switch1"
 msgstr "Without $, e.g. switch1"
 
-#: app/ui/group_meta_bar.py:345
+#: app/ui/group_meta_bar.py:445
+msgid "启用按键切换"
+msgstr ""
+
+#: app/ui/group_meta_bar.py:446
+msgid "启用生效前提"
+msgstr ""
+
+#: app/ui/group_meta_bar.py:447
+msgid "前提模式："
+msgstr ""
+
+#: app/ui/group_meta_bar.py:448
+msgid "任一显示时生效"
+msgstr ""
+
+#: app/ui/group_meta_bar.py:449
+#, fuzzy
+msgid "全部显示时生效"
+msgstr "All"
+
+#: app/ui/group_meta_bar.py:450
+msgid "全不显示时生效"
+msgstr ""
+
+#: app/ui/group_meta_bar.py:466
+msgid "无法切换模式"
+msgstr ""
+
+#: app/ui/group_meta_bar.py:564
 msgid "共享按键："
 msgstr "Shared Key:"
 
-#: app/ui/group_meta_bar.py:361
-msgid "普通切换组 · 生效条件：$active == 1"
-msgstr "Switch Group · Active Condition: $active == 1"
+#: app/ui/group_meta_bar.py:600
+#, fuzzy, python-brace-format
+msgid "选择触发源 ({n})…"
+msgstr "Fixed ({n})"
 
-#: app/ui/group_meta_bar.py:364
+#: app/ui/group_meta_bar.py:602
+#, fuzzy
+msgid "选择触发源…"
+msgstr "Choose Resource"
+
+#: app/ui/group_meta_bar.py:617
+msgid "⚠ 检测到循环依赖，请调整触发源。"
+msgstr ""
+
+#: app/ui/group_meta_bar.py:620
+msgid "尚未选择触发源：当前生效前提恒假，不会输出生效。"
+msgstr ""
+
+#: app/ui/group_meta_bar.py:624
+#, python-brace-format
+msgid "⚠ 存在 {n} 项已失效的触发源；当前条件：{cond}"
+msgstr ""
+
+#: app/ui/group_meta_bar.py:626
+msgid "恒真"
+msgstr ""
+
+#: app/ui/group_meta_bar.py:626
+msgid "恒假"
+msgstr ""
+
+#: app/ui/group_meta_bar.py:631
+msgid "生效前提：恒真（始终满足）"
+msgstr ""
+
+#: app/ui/group_meta_bar.py:634
+msgid "生效前提：恒假（当前触发源永远不会满足）"
+msgstr ""
+
+#: app/ui/group_meta_bar.py:638
+#, fuzzy, python-brace-format
+msgid "生效前提：{cond}"
+msgstr "Condition: {cond}"
+
+#: app/ui/group_meta_bar.py:648
+msgid "内置常显组 · 勾选即常显，未勾选的简单跳过 IB 将无条件输出 handling = skip（始终跳过）"
+msgstr ""
+
+#: app/ui/group_meta_bar.py:653
+msgid "纯条件联动组 · 不占快捷键与变量，按上方生效前提控制勾选成员显隐"
+msgstr ""
+
+#: app/ui/group_meta_bar.py:657
+msgid "固定显示/跳过组 · 不占快捷键与变量，单列勾选控制常显或始终跳过"
+msgstr ""
+
+#: app/ui/group_meta_bar.py:662
+#, fuzzy, python-brace-format
+msgid "普通切换组 · 生效条件：{cond}"
+msgstr "Condition: {cond}"
+
+#: app/ui/group_meta_bar.py:666
 #, python-brace-format
 msgid "ⓘ 按键为「{name}」全部 {n} 个分表共享；各分表的变量与档位相互独立，在下方分表条切换编辑。"
 msgstr ""
-"ⓘ Key is shared across all {n} split tables of \"{name}\"; each table has its own variable and "
-"stages below."
+"ⓘ Key is shared across all {n} split tables of \"{name}\"; each table has"
+" its own variable and stages below."
 
-#: app/ui/group_meta_bar.py:371
+#: app/ui/group_meta_bar.py:673
 msgid "ⓘ 子切换组 · 变量、生效条件与扩展到其他上级档位均在下方分表条中管理。"
 msgstr ""
-"ⓘ Sub-group · Manage its variable, active condition, and additional parent stages in the branch "
-"bar below."
+"ⓘ Sub-group · Manage its variable, active condition, and additional "
+"parent stages in the branch bar below."
 
 #: app/ui/main_window.py:32 app/ui/main_window.py:49
 msgid "编辑器"
@@ -875,7 +1100,8 @@ msgstr "Editor"
 msgid "模组合并"
 msgstr "Mod Merger"
 
-#: app/ui/main_window.py:35 app/ui/main_window.py:51 app/ui/settings_page.py:104
+#: app/ui/main_window.py:35 app/ui/main_window.py:51
+#: app/ui/settings_page.py:104
 msgid "设置"
 msgstr "Settings"
 
@@ -883,435 +1109,767 @@ msgstr "Settings"
 msgid "INI 切换组编辑器"
 msgstr "INI Switch Group Editor"
 
-#: app/ui/merge_page.py:96 app/ui/merge_page.py:310
+#: app/ui/merge_page.py:378
 msgid "批量移除目录前缀"
 msgstr "Remove Prefix"
 
-#: app/ui/merge_page.py:98
+#: app/ui/merge_page.py:380
 msgid "输入要从下一级文件夹名开头移除的前缀："
 msgstr "Enter the prefix to remove from immediate subfolder names:"
 
-#: app/ui/merge_page.py:102
+#: app/ui/merge_page.py:384
 msgid "默认 DISABLED，可自定义"
 msgstr "Defaults to DISABLED; customizable"
 
-#: app/ui/merge_page.py:109
+#: app/ui/merge_page.py:391
 msgid "下一步"
 msgstr "Next"
 
-#: app/ui/merge_page.py:307
+#: app/ui/merge_page.py:890
 msgid "选择目录"
 msgstr "Select Folder"
 
-#: app/ui/merge_page.py:308
-msgid "重新扫描"
-msgstr "Rescan"
+#: app/ui/merge_page.py:891 app/ui/project_history_dialog.py:152
+msgid "刷新"
+msgstr "Refresh"
 
-#: app/ui/merge_page.py:309
-msgid "重新启用禁用 INI"
-msgstr "Enable INIs"
+#: app/ui/merge_page.py:892
+msgid "维护"
+msgstr "Maintenance"
 
-#: app/ui/merge_page.py:311
-msgid "全选"
-msgstr "All"
+#: app/ui/merge_page.py:893
+msgid "回滚接管前快照"
+msgstr "Rollback Pre-Takeover Snapshot"
 
-#: app/ui/merge_page.py:312
-msgid "全不选"
-msgstr "None"
+#: app/ui/merge_page.py:894
+msgid "拆分并恢复独立 Mod"
+msgstr "Split & Restore Standalone Mods"
 
-#: app/ui/merge_page.py:313 app/ui/stage_matrix.py:840 app/ui/stage_matrix.py:867
-msgid "上移"
-msgstr "Up"
+#: app/ui/merge_page.py:895
+msgid "批量移除目录前缀…"
+msgstr "Batch Remove Folder Prefix…"
 
-#: app/ui/merge_page.py:314 app/ui/stage_matrix.py:841 app/ui/stage_matrix.py:870
-msgid "下移"
-msgstr "Down"
+#: app/ui/merge_page.py:897
+msgid "一键接管"
+msgstr "Take Over"
 
-#: app/ui/merge_page.py:315
-msgid "合并配置"
-msgstr "Merge Settings"
+#: app/ui/merge_page.py:898 app/ui/merge_page.py:2246
+msgid "回滚快照"
+msgstr "Rollback Snapshot"
 
-#: app/ui/merge_page.py:316
-msgid "输出文件名"
-msgstr "Output File Name"
+#: app/ui/merge_page.py:899
+msgid "注意"
+msgstr "Notice"
 
-#: app/ui/merge_page.py:317
-msgid "角色名"
-msgstr "Character Name"
+#: app/ui/merge_page.py:901
+msgid "多 Mod 聚合切换"
+msgstr "Multi-Mod Switch Merger"
 
-#: app/ui/merge_page.py:318
-msgid "循环按键"
-msgstr "Cycle Key"
+#: app/ui/merge_page.py:903
+msgid "选择或直接拖入模组根目录，自动识别压缩合并包、附件与既有合并。"
+msgstr ""
+"Select or drop a mod root folder to detect compressed packs, addons, and "
+"existing merges."
 
-#: app/ui/merge_page.py:319
-msgid "反向按键"
+#: app/ui/merge_page.py:905
+msgid "选择模组目录"
+msgstr "Select Mod Folder"
+
+#: app/ui/merge_page.py:907
+msgid "Mod 单元"
+msgstr "Mod Units"
+
+#: app/ui/merge_page.py:909 app/ui/merge_page.py:1688
+msgid "切换"
+msgstr "Switch"
+
+#: app/ui/merge_page.py:910 app/ui/merge_page.py:1689 app/ui/merge_page.py:1828
+msgid "禁用"
+msgstr "Disable"
+
+#: app/ui/merge_page.py:911 app/ui/merge_page.py:1690 app/ui/merge_page.py:1827
+#: app/ui/stage_matrix.py:1435 app/ui/stage_matrix.py:1527
+msgid "常驻"
+msgstr "Base"
+
+#: app/ui/merge_page.py:913
+msgid "角色 / Namespace"
+msgstr "Character / Namespace"
+
+#: app/ui/merge_page.py:914
+msgid "主文件名"
+msgstr "Master Filename"
+
+#: app/ui/merge_page.py:915
+msgid "切换键"
+msgstr "Switch Key"
+
+#: app/ui/merge_page.py:916
+msgid "反向键"
 msgstr "Back Key"
 
-#: app/ui/merge_page.py:320
-msgid "例如 merged.ini"
-msgstr "For example: merged.ini"
+#: app/ui/merge_page.py:917
+msgid "例如 Navia / Lucy"
+msgstr "e.g. Navia / Lucy"
 
-#: app/ui/merge_page.py:321
-msgid "从首个 TextureOverride 自动识别"
-msgstr "Detected from the first TextureOverride"
+#: app/ui/merge_page.py:918
+msgid "merged.ini"
+msgstr "merged.ini"
 
-#: app/ui/merge_page.py:322
-msgid "单个字符或 VK_ 开头"
-msgstr "One character or a VK_ name"
+#: app/ui/merge_page.py:919
+msgid "VK_RIGHT"
+msgstr "VK_RIGHT"
 
-#: app/ui/merge_page.py:323
-msgid "可留空"
+#: app/ui/merge_page.py:920
+msgid "可选"
 msgstr "Optional"
 
-#: app/ui/merge_page.py:324
-msgid "保留原 INI（不添加 DISABLED 前缀）"
-msgstr "Keep Original INIs Enabled"
+#: app/ui/merge_page.py:923
+msgid "仅当前角色生效"
+msgstr "Active character only"
 
-#: app/ui/merge_page.py:325
-msgid "仅当前角色可切换"
-msgstr "Only switch the active character"
+#: app/ui/merge_page.py:924
+msgid "保留原 INI"
+msgstr "Keep original INIs"
 
-#: app/ui/merge_page.py:326 app/ui/merge_page.py:907
-msgid "开始合并"
-msgstr "Start Merge"
+#: app/ui/merge_page.py:926 app/ui/merge_page.py:2214
+msgid "应用合并"
+msgstr "Apply Merge"
 
-#: app/ui/merge_page.py:327 app/ui/settings_page.py:119
+#: app/ui/merge_page.py:927 app/ui/settings_page.py:119
 msgid "打开目录"
 msgstr "Open Folder"
 
-#: app/ui/merge_page.py:328
+#: app/ui/merge_page.py:928
 msgid "在编辑器中打开"
 msgstr "Open in Editor"
 
-#: app/ui/merge_page.py:329
+#: app/ui/merge_page.py:930
+msgid "磁盘变更"
+msgstr "Disk Changes"
+
+#: app/ui/merge_page.py:931
+msgid "主 INI"
+msgstr "Master INI"
+
+#: app/ui/merge_page.py:932
 msgid "执行日志"
 msgstr "Operation Log"
 
-#: app/ui/merge_page.py:330
-msgid "（未选择目录）"
-msgstr "(No folder selected)"
+#: app/ui/merge_page.py:935 app/ui/merge_page.py:1012
+msgid "未选择目录"
+msgstr "No folder selected"
 
-#: app/ui/merge_page.py:350
+#: app/ui/merge_page.py:937
+msgid "切换顺序（0 档）"
+msgstr "Switch Order (0 slots)"
+
+#: app/ui/merge_page.py:938 app/ui/merge_page.py:1991
+msgid "变更预览（0）"
+msgstr "Preview Changes (0)"
+
+#: app/ui/merge_page.py:988
 msgid "选择模组根目录"
 msgstr "Select Mod Root Folder"
 
-#: app/ui/merge_page.py:391
-msgid "扫描失败"
-msgstr "Scan Failed"
+#: app/ui/merge_page.py:1041
+msgid "目录扫描失败"
+msgstr "Folder Inspection Failed"
 
-#: app/ui/merge_page.py:414
-msgid "INI 管理状态已重建"
-msgstr "INI Management State Rebuilt"
+#: app/ui/merge_page.py:1064
+msgid "已刷新目录"
+msgstr "Folder Refreshed"
 
-#: app/ui/merge_page.py:416
+#: app/ui/merge_page.py:1065
+#, python-brace-format
+msgid "识别到 {n} 个 Mod 单元。"
+msgstr "Detected {n} mod units."
+
+#: app/ui/merge_page.py:1101
+msgid "请先选择目录"
+msgstr "Please select a folder first"
+
+#: app/ui/merge_page.py:1146
+msgid "已载入既有合并"
+msgstr "Existing Merge Loaded"
+
+#: app/ui/merge_page.py:1147
+#, python-brace-format
+msgid "已按 {name} 的档位与按键初始化；应用合并时将自动归档可回滚快照。"
+msgstr ""
+"Initialized slots and keys from {name}; a reversible snapshot will be "
+"archived on apply."
+
+#: app/ui/merge_page.py:1234
+msgid "确认拆包为独立变体"
+msgstr "Confirm Unpack to Independent Variants"
+
+#: app/ui/merge_page.py:1235
 #, python-brace-format
 msgid ""
-"原状态无法读取，已按当前扫描结果重建；旧勾选和顺序未保留。\n"
-"{error}"
+"{warning}\n"
+"\n"
+"确认将「{name}」拆包为独立变体吗？"
 msgstr ""
-"The previous state could not be read and has been rebuilt from the current scan. Previous "
-"selections and order were not preserved.\n"
-"{error}"
+"{warning}\n"
+"\n"
+"Unpack \"{name}\" into independent variants?"
 
-#: app/ui/merge_page.py:423
+#: app/ui/merge_page.py:1241
+msgid "确认拆包"
+msgstr "Unpack"
+
+#: app/ui/merge_page.py:1257
+msgid "拆包失败"
+msgstr "Unpack Failed"
+
+#: app/ui/merge_page.py:1316
+msgid "已拆包"
+msgstr "Unpacked"
+
+#: app/ui/merge_page.py:1317
 #, python-brace-format
-msgid "扫描完成：找到 {count} 个源 INI。"
-msgstr "Scan complete: found {count} source INIs."
+msgid "已将「{name}」拆包为 {count} 个独立变体。"
+msgstr "Unpacked \"{name}\" into {count} independent variants."
 
-#: app/ui/merge_page.py:427
-msgid "没有源 INI"
-msgstr "No Source INIs"
+#: app/ui/merge_page.py:1386
+msgid "已托管"
+msgstr "Managed"
 
-#: app/ui/merge_page.py:428
-msgid "所选目录中没有可管理的源 INI。"
-msgstr "No manageable source INIs were found in the selected folder."
-
-#: app/ui/merge_page.py:560
-msgid "[已禁用]"
-msgstr "[Disabled]"
-
-#: app/ui/merge_page.py:675
-msgid "保存 INI 管理状态失败"
-msgstr "Failed to Save INI Management State"
-
-#: app/ui/merge_page.py:692
-msgid "禁用此 INI（添加 DISABLED）"
-msgstr "Disable This INI (Add DISABLED)"
-
-#: app/ui/merge_page.py:706
-msgid "确认禁用 INI"
-msgstr "Confirm Disable INI"
-
-#: app/ui/merge_page.py:707
+#: app/ui/merge_page.py:1394
 #, python-brace-format
-msgid "将把“{source}”重命名为“{target}”。复选状态和组内顺序会保留。"
+msgid "{master} · 快照已就绪 · {slots} 档"
+msgstr "{master} · Snapshot ready · {slots} slots"
+
+#: app/ui/merge_page.py:1399
+#, python-brace-format
+msgid "{master} · {slots} 档"
+msgstr "{master} · {slots} slots"
+
+#: app/ui/merge_page.py:1415
+msgid "接管就绪"
+msgstr "Ready to Take Over"
+
+#: app/ui/merge_page.py:1423
+#, python-brace-format
+msgid "{master} · 已载入配置，应用合并时将自动归档 {count} 个旧产物快照"
 msgstr ""
-"“{source}” will be renamed to “{target}”. Its checkbox state and order within the folder group "
-"will be preserved."
+"{master} · Loaded; {count} legacy files will be archived to snapshot on "
+"apply"
 
-#: app/ui/merge_page.py:713
-msgid "添加 DISABLED"
-msgstr "Add DISABLED"
+#: app/ui/merge_page.py:1435
+msgid "已有合并"
+msgstr "Existing Merge"
 
-#: app/ui/merge_page.py:721
-msgid "禁用 INI 失败"
-msgstr "Failed to Disable INI"
-
-#: app/ui/merge_page.py:729
+#: app/ui/merge_page.py:1442
 #, python-brace-format
-msgid "已禁用：{source} → {target}"
-msgstr "Disabled: {source} → {target}"
+msgid "{master} · {char} · {slots} 档 · {key}"
+msgstr "{master} · {char} · {slots} slots · {key}"
 
-#: app/ui/merge_page.py:735
-msgid "INI 已禁用"
-msgstr "INI Disabled"
-
-#: app/ui/merge_page.py:736
+#: app/ui/merge_page.py:1449
 #, python-brace-format
-msgid "已添加 DISABLED 前缀：{name}"
-msgstr "Added the DISABLED prefix: {name}"
+msgid "内联合并 · {master} · {slots} 档 · {key}"
+msgstr "Inline merge · {master} · {slots} slots · {key}"
 
-#: app/ui/merge_page.py:849
+#: app/ui/merge_page.py:1455
 #, python-brace-format
-msgid "参与合并的 INI · {selected}/{total}"
-msgstr "INIs Included in Merge · {selected}/{total}"
+msgid "已禁用内联合并 · {master}"
+msgstr "Disabled inline merge · {master}"
 
-#: app/ui/merge_page.py:858
-msgid "请先选择模组根目录"
-msgstr "Select a mod root folder first"
-
-#: app/ui/merge_page.py:875
-msgid "存在尚未恢复的合并记录，请先重新启用对应 INI"
-msgstr "An active merge manifest exists. Re-enable the managed INIs first."
-
-#: app/ui/merge_page.py:879
-msgid "无法开始合并"
-msgstr "Cannot Start Merge"
-
-#: app/ui/merge_page.py:888
-msgid "将生成 master 和 namespace INI，源 INI 保持当前文件名与启用状态。"
+#: app/ui/merge_page.py:1479
+#, python-brace-format
+msgid "压缩合并包 · {ok}/{total} 完整（{broken} 子项缺失已锁定）"
 msgstr ""
-"Master and namespace INIs will be generated. Source INIs will keep their current file names and "
-"enabled or disabled state."
+"Compressed pack · {ok}/{total} intact ({broken} incomplete children "
+"locked)"
 
-#: app/ui/merge_page.py:895
+#: app/ui/merge_page.py:1485
 #, python-brace-format
-msgid "将生成 master 和 namespace INI，并给 {count} 个当前启用的源 INI 添加 DISABLED 前缀；已禁用的源 INI 保持原名并纳入恢复管理。"
-msgstr ""
-"Master and namespace INIs will be generated. The DISABLED prefix will be added to {count} "
-"currently enabled source INIs; already disabled source INIs will keep their names and be included"
-" in managed restore."
+msgid "压缩合并包 · {ok}/{total} 完整（已锁定）"
+msgstr "Compressed pack · {ok}/{total} intact (locked)"
 
-#: app/ui/merge_page.py:902
+#: app/ui/merge_page.py:1489
 #, python-brace-format
-msgid "检测到当前旧 master 管理的 namespace：将重建 {replaced} 个，并移除不再参与本次合并的 {removed} 个。确认后会先备份原内容；任何步骤失败都会恢复原文件。"
-msgstr ""
-"Detected namespace files managed by the current legacy master: {replaced} will be rebuilt and "
-"{removed} no longer included in this merge will be removed. Their original contents will be "
-"backed up first, and any failure will restore the original files."
+msgid "纯内联合并包 · {ok}/{total} 完整"
+msgstr "Inline-only pack · {ok}/{total} intact"
 
-#: app/ui/merge_page.py:906
-msgid "确认开始合并"
-msgstr "Confirm Merge"
-
-#: app/ui/merge_page.py:913
+#: app/ui/merge_page.py:1494
 #, python-brace-format
-msgid "开始合并 {count} 个 INI…"
-msgstr "Starting merge of {count} INI files…"
+msgid "2D 复合包 · {ok}/{total} 完整（含 {keys} 键）"
+msgstr "2D multi-key pack · {ok}/{total} intact ({keys} keys)"
 
-#: app/ui/merge_page.py:926
-msgid "无法重新启用"
-msgstr "Cannot Re-enable"
-
-#: app/ui/merge_page.py:935
-msgid "将按源脚本规则移除禁用 INI 文件名中的 DISABLED。若目标文件已存在，操作会在修改前停止。"
-msgstr ""
-"DISABLED will be removed from disabled INI file names using the source script's rules. If a "
-"destination already exists, the operation will stop before making changes."
-
-#: app/ui/merge_page.py:936
-msgid "开始查找禁用 INI…"
-msgstr "Searching for disabled INIs…"
-
-#: app/ui/merge_page.py:941
+#: app/ui/merge_page.py:1501
 #, python-brace-format
-msgid ""
-"将删除 {namespaces} 个本次合并生成的 namespace 文件，并重新启用 {sources} 个对应源 INI。若 namespace "
-"已被外部修改，操作会停止且不会删除。master INI 将保留。"
+msgid "1D 合并包 · {ok}/{total} 完整（可拆包）"
+msgstr "1D pack · {ok}/{total} intact (unpackable)"
+
+#: app/ui/merge_page.py:1507
+#, python-brace-format
+msgid "单文件 · 缺 {missing}/{total} 资源"
+msgstr "Single INI · missing {missing}/{total} assets"
+
+#: app/ui/merge_page.py:1512
+#, python-brace-format
+msgid "独立组件 · {ok}/{total} 完整"
+msgstr "Companion · {ok}/{total} intact"
+
+#: app/ui/merge_page.py:1513
+msgid "独立组件 · Hash 无冲突"
+msgstr "Companion · No hash conflict"
+
+#: app/ui/merge_page.py:1515
+#, python-brace-format
+msgid "单文件 · {ok}/{total} 完整"
+msgstr "Single INI · {ok}/{total} intact"
+
+#: app/ui/merge_page.py:1516
+msgid "单文件"
+msgstr "Single INI"
+
+#: app/ui/merge_page.py:1522
+msgid "已并入主 INI"
+msgstr "Absorbed into Master"
+
+#: app/ui/merge_page.py:1526
+#, python-brace-format
+msgid "共享 {ns} · 压缩包 {ok}/{total}"
+msgstr "Shared {ns} · Compressed {ok}/{total}"
+
+#: app/ui/merge_page.py:1531
+#, python-brace-format
+msgid "共享 {ns}"
+msgstr "Shared {ns}"
+
+#: app/ui/merge_page.py:1534
+#, python-brace-format
+msgid "压缩合并 · {ok}/{total}"
+msgstr "Compressed · {ok}/{total}"
+
+#: app/ui/merge_page.py:1535
+msgid "压缩合并"
+msgstr "Compressed"
+
+#: app/ui/merge_page.py:1536
+msgid "附件"
+msgstr "Addon"
+
+#: app/ui/merge_page.py:1556
+#, python-brace-format
+msgid "{sw} 切换 · {dis} 禁用 · {std} 常驻"
+msgstr "{sw} switch · {dis} disabled · {std} standalone"
+
+#: app/ui/merge_page.py:1569
+msgid "当前目录未找到可合并的 INI"
+msgstr "No mergeable INI files found in this folder"
+
+#: app/ui/merge_page.py:1571
+msgid "当前筛选无项目"
+msgstr "No items match this filter"
+
+#: app/ui/merge_page.py:1632
+msgid "缺失资源：\n"
+msgstr "Missing assets:\n"
+
+#: app/ui/merge_page.py:1663
+msgid "收起子项"
+msgstr "Hide Children"
+
+#: app/ui/merge_page.py:1665
+#, python-brace-format
+msgid "查看 {n} 个内部子项"
+msgstr "Show {n} internal children"
+
+#: app/ui/merge_page.py:1675
+msgid "拆包为独立变体"
+msgstr "Unpack Variants"
+
+#: app/ui/merge_page.py:1720
+#, python-brace-format
+msgid "（缺 {m}/{t}）"
+msgstr " (missing {m}/{t})"
+
+#: app/ui/merge_page.py:1731
+msgid "残缺锁定"
+msgstr "Incomplete (Locked)"
+
+#: app/ui/merge_page.py:1733
+msgid "内部源"
+msgstr "Internal Source"
+
+#: app/ui/merge_page.py:1756
+#, python-brace-format
+msgid "子目录附件（{n}）"
+msgstr "Subfolder Addons ({n})"
+
+#: app/ui/merge_page.py:1764
+#, python-brace-format
+msgid "{n} 项随本档联动"
+msgstr "{n} bundled with slot"
+
+#: app/ui/merge_page.py:1818
+msgid "保持禁用"
+msgstr "Keep Disabled"
+
+#: app/ui/merge_page.py:1826
+msgid "随档"
+msgstr "Bundle"
+
+#: app/ui/merge_page.py:1852
+#, python-brace-format
+msgid "切换顺序（{n} 档）"
+msgstr "Switch Order ({n} slots)"
+
+#: app/ui/merge_page.py:1859
+msgid "在左侧将 Mod 切为「切换」加入队列"
+msgstr "Set a mod to \"Switch\" on the left to add it to the queue"
+
+#: app/ui/merge_page.py:1914
+#, python-brace-format
+msgid "+{n} 附件"
+msgstr "+{n} addons"
+
+#: app/ui/merge_page.py:1922
+msgid "并入上档"
+msgstr "Merge Up"
+
+#: app/ui/merge_page.py:1928 app/ui/stage_matrix.py:973
+#: app/ui/stage_matrix.py:1000
+msgid "上移"
+msgstr "Up"
+
+#: app/ui/merge_page.py:1934 app/ui/stage_matrix.py:974
+#: app/ui/stage_matrix.py:1003
+msgid "下移"
+msgstr "Down"
+
+#: app/ui/merge_page.py:1952
+msgid "拆出"
+msgstr "Split Out"
+
+#: app/ui/merge_page.py:1974
+#, python-brace-format
+msgid "共用 {ns}"
+msgstr "Shared {ns}"
+
+#: app/ui/merge_page.py:1979
+msgid "随档联动"
+msgstr "Bundled"
+
+#: app/ui/merge_page.py:2004
+#, python-brace-format
+msgid "变更预览（{n}）"
+msgstr "Preview Changes ({n})"
+
+#: app/ui/merge_page.py:2008
+#, python-brace-format
+msgid "{n} 项错误"
+msgstr "{n} errors"
+
+#: app/ui/merge_page.py:2015
+msgid "配置校验未通过"
+msgstr "Validation Failed"
+
+#: app/ui/merge_page.py:2026
+#, python-brace-format
+msgid "{n} 项提示"
+msgstr "{n} notices"
+
+#: app/ui/merge_page.py:2033
+msgid "预演提示"
+msgstr "Preview Notices"
+
+#: app/ui/merge_page.py:2036
+msgid "可执行"
+msgstr "Ready"
+
+#: app/ui/merge_page.py:2059
+#, python-brace-format
+msgid "快照归档（{n}）"
+msgstr "Snapshot Archive ({n})"
+
+#: app/ui/merge_page.py:2075
+#, python-brace-format
+msgid "主文件：{p}"
+msgstr "Master: {p}"
+
+#: app/ui/merge_page.py:2080
+#, python-brace-format
+msgid "移除旧产物：{p}"
+msgstr "Remove obsolete: {p}"
+
+#: app/ui/merge_page.py:2083
+#, python-brace-format
+msgid "写入主文件与侧车（{n}）"
+msgstr "Write Master & Sidecars ({n})"
+
+#: app/ui/merge_page.py:2094
+#, python-brace-format
+msgid "禁用隔离（{n}）"
+msgstr "Disable Originals ({n})"
+
+#: app/ui/merge_page.py:2110
+#, python-brace-format
+msgid "重新启用（{n}）"
+msgstr "Re-enable ({n})"
+
+#: app/ui/merge_page.py:2126
+#, python-brace-format
+msgid "独立常驻（{n}）"
+msgstr "Keep Standalone ({n})"
+
+#: app/ui/merge_page.py:2184
+msgid "无法应用合并"
+msgstr "Cannot Apply Merge"
+
+#: app/ui/merge_page.py:2194
+#, python-brace-format
+msgid "将生成主文件 {master}（{slots} 档）与 {ns} 份 namespace 侧车。"
+msgstr "Will generate master {master} ({slots} slots) and {ns} namespace sidecars."
+
+#: app/ui/merge_page.py:2199
+#, python-brace-format
+msgid "禁用隔离：{dis} 项；独立常驻：{std} 项。"
+msgstr "Disable: {dis}; standalone: {std}."
+
+#: app/ui/merge_page.py:2206
+#, python-brace-format
+msgid "将归档 {n} 个既有合并产物到可回滚接管快照。"
+msgstr "Will archive {n} existing merge files into a reversible takeover snapshot."
+
+#: app/ui/merge_page.py:2211
+#, python-brace-format
+msgid "提示：{msg}"
+msgstr "Note: {msg}"
+
+#: app/ui/merge_page.py:2213
+msgid "确认应用合并"
+msgstr "Confirm Apply Merge"
+
+#: app/ui/merge_page.py:2222
+#, python-brace-format
+msgid "开始应用合并：{master}（{slots} 档）…"
+msgstr "Applying merge: {master} ({slots} slots)…"
+
+#: app/ui/merge_page.py:2240
+msgid "确认回滚接管前快照"
+msgstr "Confirm Rollback to Pre-Takeover Snapshot"
+
+#: app/ui/merge_page.py:2242
+msgid "将删除当前受管主文件与 namespace 侧车，还原源文件禁用状态，并原字节恢复接管前的既有合并文件。"
 msgstr ""
-"This will delete the namespace files generated by this merge ({namespaces}) and re-enable the "
-"corresponding source INIs ({sources}). If a namespace file was modified externally, the operation"
-" will stop without deleting it. The master INI will be kept."
+"Deletes the current managed master and namespace sidecars, restores "
+"original disabled states, and restores pre-takeover merge files byte-for-"
+"byte."
 
-#: app/ui/merge_page.py:945
-msgid "开始恢复受管合并…"
-msgstr "Restoring managed merge…"
+#: app/ui/merge_page.py:2253
+msgid "开始回滚接管前快照…"
+msgstr "Rolling back to pre-takeover snapshot…"
 
-#: app/ui/merge_page.py:947
-msgid "确认重新启用"
-msgstr "Confirm Re-enable"
+#: app/ui/merge_page.py:2266
+msgid "将删除受管主文件与 namespace 侧车，并重新启用参与合并的独立源 INI（原本已禁用或已并入的项保持禁用）。"
+msgstr ""
+"Deletes the managed master and namespace sidecars and re-enables "
+"participating source INIs (originally disabled or absorbed items remain "
+"disabled)."
 
-#: app/ui/merge_page.py:948
-msgid "重新启用"
-msgstr "Re-enable"
+#: app/ui/merge_page.py:2268
+msgid "开始拆分并恢复独立 Mod…"
+msgstr "Splitting and restoring standalone mods…"
 
-#: app/ui/merge_page.py:978
+#: app/ui/merge_page.py:2275
+msgid "当前目录尚未由本工具托管；将按源脚本规则移除禁用 INI 文件名中的 DISABLED 前缀。若目标文件已存在，操作会在修改前停止。"
+msgstr ""
+"This folder is not yet managed by IniSwitchMaker; the DISABLED prefix "
+"will be removed from disabled INI filenames using the legacy rules. If "
+"any target already exists, the operation will abort before making "
+"changes."
+
+#: app/ui/merge_page.py:2277
+msgid "开始查找并重新启用禁用 INI…"
+msgstr "Searching for and re-enabling disabled INIs…"
+
+#: app/ui/merge_page.py:2281
+msgid "确认拆分并恢复独立 Mod"
+msgstr "Confirm Split & Restore Standalone Mods"
+
+#: app/ui/merge_page.py:2310
 msgid "无法移除目录前缀"
 msgstr "Cannot Remove Folder Prefix"
 
-#: app/ui/merge_page.py:987
+#: app/ui/merge_page.py:2319
 msgid "没有匹配的文件夹"
 msgstr "No Matching Folders"
 
-#: app/ui/merge_page.py:988
+#: app/ui/merge_page.py:2320
 #, python-brace-format
 msgid "所选目录的下一级文件夹中，没有名称以“{prefix}”开头的项目。"
 msgstr "No immediate child folder in the selected folder starts with “{prefix}”."
 
-#: app/ui/merge_page.py:998
+#: app/ui/merge_page.py:2330
 msgid "确认批量移除目录前缀"
 msgstr "Confirm Folder Prefix Removal"
 
-#: app/ui/merge_page.py:999
+#: app/ui/merge_page.py:2332
 #, python-brace-format
 msgid "将移除 {count} 个下一级文件夹开头的“{prefix}”。文件夹内部内容不会修改。若目标名称已存在，操作会在修改前停止。"
 msgstr ""
-"The “{prefix}” prefix will be removed from {count} immediate child folders. Their contents will "
-"not be modified. If a destination name already exists, the operation will stop before making "
-"changes."
+"The “{prefix}” prefix will be removed from {count} immediate child "
+"folders. Their contents will not be modified. If a destination name "
+"already exists, the operation will stop before making changes."
 
-#: app/ui/merge_page.py:1004
+#: app/ui/merge_page.py:2336
 msgid "移除前缀"
 msgstr "Remove Prefix"
 
-#: app/ui/merge_page.py:1011
+#: app/ui/merge_page.py:2344
 #, python-brace-format
 msgid "开始移除 {count} 个文件夹的“{prefix}”前缀…"
 msgstr "Removing the “{prefix}” prefix from {count} folders…"
 
-#: app/ui/merge_page.py:1048
+#: app/ui/merge_page.py:2389
 #, python-brace-format
 msgid "正在写入：{path}"
 msgstr "Writing: {path}"
 
-#: app/ui/merge_page.py:1049
+#: app/ui/merge_page.py:2390
 #, python-brace-format
-msgid "正在移除旧 namespace：{path}"
-msgstr "Removing legacy namespace: {path}"
+msgid "正在移除旧产物：{path}"
+msgstr "Removing legacy output: {path}"
 
-#: app/ui/merge_page.py:1050
+#: app/ui/merge_page.py:2391
 #, python-brace-format
-msgid "正在禁用：{path}"
-msgstr "Disabling: {path}"
+msgid "正在移除 ISWM 产物：{path}"
+msgstr "Removing ISWM output: {path}"
 
-#: app/ui/merge_page.py:1051
+#: app/ui/merge_page.py:2392
+#, python-brace-format
+msgid "正在还原接管前文件：{path}"
+msgstr "Restoring pre-takeover file: {path}"
+
+#: app/ui/merge_page.py:2393
+#, python-brace-format
+msgid "正在删除受管文件：{path}"
+msgstr "Removing managed file: {path}"
+
+#: app/ui/merge_page.py:2394
 #, python-brace-format
 msgid "正在重新启用：{path}"
 msgstr "Re-enabling: {path}"
 
-#: app/ui/merge_page.py:1052
-#, python-brace-format
-msgid "正在删除受管 namespace：{path}"
-msgstr "Deleting managed namespace: {path}"
-
-#: app/ui/merge_page.py:1053
+#: app/ui/merge_page.py:2395
 #, python-brace-format
 msgid "正在移除目录前缀：{path}"
 msgstr "Removing folder prefix: {path}"
 
-#: app/ui/merge_page.py:1059
-msgid "正在读取参与合并的 INI…"
-msgstr "Reading selected INIs…"
+#: app/ui/merge_page.py:2396
+#, python-brace-format
+msgid "正在更新源文件状态：{path}"
+msgstr "Updating source file state: {path}"
 
-#: app/ui/merge_page.py:1060
-msgid "正在生成 master 与 namespace 内容…"
-msgstr "Generating master and namespace content…"
+#: app/ui/merge_page.py:2397
+#, python-brace-format
+msgid "正在恢复源文件名：{path}"
+msgstr "Restoring source filename: {path}"
 
-#: app/ui/merge_page.py:1061
+#: app/ui/merge_page.py:2403
 msgid "合并完成。"
 msgstr "Merge complete."
 
-#: app/ui/merge_page.py:1062
+#: app/ui/merge_page.py:2404
+msgid "已回滚到接管前状态。"
+msgstr "Rolled back to pre-takeover state."
+
+#: app/ui/merge_page.py:2405
+msgid "拆分并启用独立源 Mod 完成。"
+msgstr "Split and standalone mod restore completed."
+
+#: app/ui/merge_page.py:2406
 msgid "重新启用完成。"
 msgstr "Re-enable complete."
 
-#: app/ui/merge_page.py:1063
+#: app/ui/merge_page.py:2407
 msgid "受管合并恢复完成。"
 msgstr "Managed merge restored."
 
-#: app/ui/merge_page.py:1064
+#: app/ui/merge_page.py:2408
 msgid "目录前缀移除完成。"
 msgstr "Folder prefix removal complete."
 
-#: app/ui/merge_page.py:1076
+#: app/ui/merge_page.py:2421
 #, python-brace-format
 msgid "已生成：{master}"
 msgstr "Generated: {master}"
 
-#: app/ui/merge_page.py:1079
+#: app/ui/merge_page.py:2423
 #, python-brace-format
-msgid "namespace 文件：{count} 个；禁用原文件：{disabled} 个。"
-msgstr "Namespace files: {count}; original files disabled: {disabled}."
+msgid "namespace 侧车：{ns} 个；禁用原文件：{dis} 个；启用：{en} 个。"
+msgstr "Namespace sidecars: {ns}; disabled originals: {dis}; enabled: {en}."
 
-#: app/ui/merge_page.py:1089
+#: app/ui/merge_page.py:2431
 #, python-brace-format
-msgid "旧 namespace 已处理：重建 {replaced} 个，移除 {removed} 个。"
-msgstr "Processed legacy namespace files: rebuilt {replaced}, removed {removed}."
+msgid "已归档接管前快照：{count} 个文件。"
+msgstr "Archived pre-takeover snapshot: {count} files."
 
-#: app/ui/merge_page.py:1095
+#: app/ui/merge_page.py:2437
 #, python-brace-format
-msgid "管理记录：{path}"
-msgstr "Management record: {path}"
+msgid "已生成 {name}"
+msgstr "Generated {name}"
 
-#: app/ui/merge_page.py:1103
+#: app/ui/merge_page.py:2442
 msgid "合并完成"
 msgstr "Merge Complete"
 
-#: app/ui/merge_page.py:1104
+#: app/ui/merge_page.py:2443
 #, python-brace-format
-msgid "已生成 {name} 和 {count} 个 namespace INI。"
-msgstr "Generated {name} and {count} namespace INI files."
+msgid "已生成 {name} 和 {count} 个 namespace 侧车。"
+msgstr "Generated {name} and {count} namespace sidecars."
 
-#: app/ui/merge_page.py:1114
+#: app/ui/merge_page.py:2453
 #, python-brace-format
-msgid "已删除 {namespaces} 个 namespace 文件，并重新启用 {sources} 个源 INI。"
-msgstr "Deleted namespace files: {namespaces}; re-enabled source INIs: {sources}."
+msgid "已恢复 {restored} 个接管前文件，移除 {deleted} 个受管产物。"
+msgstr ""
+"Restored {restored} pre-takeover files and removed {deleted} managed "
+"outputs."
 
-#: app/ui/merge_page.py:1119
+#: app/ui/merge_page.py:2457
+msgid "已回滚接管快照"
+msgstr "Takeover Snapshot Rolled Back"
+
+#: app/ui/merge_page.py:2459
+#, python-brace-format
+msgid "已移除 {deleted} 个受管产物，重新启用 {renamed} 个源 INI。"
+msgstr "Removed {deleted} managed outputs and re-enabled {renamed} source INIs."
+
+#: app/ui/merge_page.py:2463
+msgid "拆分恢复完成"
+msgstr "Split & Restore Complete"
+
+#: app/ui/merge_page.py:2473
 #, python-brace-format
 msgid "已重新启用 {count} 个 INI。"
 msgstr "Re-enabled {count} INI files."
 
-#: app/ui/merge_page.py:1124
+#: app/ui/merge_page.py:2476
 msgid "重新启用完成"
 msgstr "Re-enable Complete"
 
-#: app/ui/merge_page.py:1132
+#: app/ui/merge_page.py:2483
 #, python-brace-format
 msgid "已移除 {count} 个文件夹的目录前缀。"
 msgstr "Removed the folder prefix from {count} folders."
 
-#: app/ui/merge_page.py:1137
+#: app/ui/merge_page.py:2488
 msgid "目录前缀移除完成"
 msgstr "Folder Prefix Removed"
 
-#: app/ui/merge_page.py:1138
-#, python-brace-format
-msgid "已重命名 {count} 个下一级文件夹。"
-msgstr "Renamed {count} immediate child folders."
-
-#: app/ui/merge_page.py:1149
+#: app/ui/merge_page.py:2500
 #, python-brace-format
 msgid "失败：{error}"
 msgstr "Failed: {error}"
 
-#: app/ui/merge_page.py:1151
+#: app/ui/merge_page.py:2502
 msgid "操作失败"
 msgstr "Operation Failed"
-
-#: app/ui/migration_dialog.py:53 app/ui/parts_pool.py:297 app/ui/parts_pool.py:437
-msgid "常显"
-msgstr "Always Shown"
 
 #: app/ui/migration_dialog.py:236
 #, python-brace-format
@@ -1330,8 +1888,9 @@ msgstr "Confirm Part Migration"
 #: app/ui/migration_dialog.py:261
 msgid "以下旧部位在同一 section 中找到了同名候选，但顶点数不同。请为每项选择新部位；选择「不迁移」会将旧成员从分组或常显列表移除。"
 msgstr ""
-"The following old parts matched same-name candidates in the same section with different vertex "
-"counts. Choose a target for each; choosing \"Do Not Migrate\" removes the old member."
+"The following old parts matched same-name candidates in the same section "
+"with different vertex counts. Choose a target for each; choosing \"Do Not"
+" Migrate\" removes the old member."
 
 #: app/ui/migration_dialog.py:270
 #, python-brace-format
@@ -1354,8 +1913,8 @@ msgid ""
 "以下 {n} 个旧成员未找到同一 section 下的同名候选，将自动移除：\n"
 "{items}"
 msgstr ""
-"The following {n} old member(s) have no same-name candidate in the same section and will be "
-"removed:\n"
+"The following {n} old member(s) have no same-name candidate in the same "
+"section and will be removed:\n"
 "{items}"
 
 #: app/ui/migration_dialog.py:296
@@ -1389,69 +1948,125 @@ msgstr "Duplicate Migration Target"
 msgid "同一个新部位不能同时对应多个旧部位，请重新选择。"
 msgstr "Multiple old parts cannot map to the same new part. Please choose again."
 
-#: app/ui/parts_pool.py:275
+#: app/ui/parts_pool.py:212
+msgid "打包为组合件"
+msgstr ""
+
+#: app/ui/parts_pool.py:215
+msgid "把跨节且永远同显同隐的部件（如 BodyA/BodyB 的上衣）绑死为一个整体，在档位矩阵中只占一行。"
+msgstr ""
+
+#: app/ui/parts_pool.py:221
+msgid "打包件名称："
+msgstr ""
+
+#: app/ui/parts_pool.py:223
+msgid "例如：上衣、后摆"
+msgstr ""
+
+#: app/ui/parts_pool.py:232
+#, fuzzy
+msgid "搜索部件名或 Section…"
+msgstr "Search part name or section…"
+
+#: app/ui/parts_pool.py:241 app/ui/parts_pool.py:783
+#: app/ui/stage_matrix.py:1049 app/ui/stage_matrix.py:1782 app/ui/state.py:1756
+msgid "<未命名>"
+msgstr "<Unnamed>"
+
+#: app/ui/parts_pool.py:258
+msgid "创建打包件"
+msgstr ""
+
+#: app/ui/parts_pool.py:286
+#, python-brace-format
+msgid "已勾选 {n} 个部位（至少需要 2 个）"
+msgstr ""
+
+#: app/ui/parts_pool.py:299
+msgid "重命名打包件"
+msgstr ""
+
+#: app/ui/parts_pool.py:549
 msgid "部位池"
 msgstr "Parts Pool"
 
-#: app/ui/parts_pool.py:276 app/ui/simple_skip_dialog.py:107
+#: app/ui/parts_pool.py:550
+msgid "打包部位"
+msgstr ""
+
+#: app/ui/parts_pool.py:551
+msgid "将多个跨节同显同隐的部件绑死为一个组合件"
+msgstr ""
+
+#: app/ui/parts_pool.py:552 app/ui/simple_skip_dialog.py:107
 msgid "添加简单跳过 IB"
 msgstr "Add Simple Skip IB"
 
-#: app/ui/parts_pool.py:277
+#: app/ui/parts_pool.py:553
 msgid "搜索部位名或 Section…"
 msgstr "Search part name or section…"
 
-#: app/ui/parts_pool.py:278 app/ui/resource_manager.py:688
-msgid "全部"
-msgstr "All"
-
-#: app/ui/parts_pool.py:279
+#: app/ui/parts_pool.py:555
 msgid "未分配"
 msgstr "Unassigned"
 
-#: app/ui/parts_pool.py:280 app/ui/texture_pool.py:175
+#: app/ui/parts_pool.py:556 app/ui/texture_pool.py:186
 msgid "全部收起"
 msgstr "Collapse All"
 
-#: app/ui/parts_pool.py:281 app/ui/texture_pool.py:176
+#: app/ui/parts_pool.py:557 app/ui/texture_pool.py:187
 msgid "全部展开"
 msgstr "Expand All"
 
-#: app/ui/parts_pool.py:282
+#: app/ui/parts_pool.py:558
 msgid "返回父组"
 msgstr "Back to Parent"
 
-#: app/ui/parts_pool.py:283
+#: app/ui/parts_pool.py:559
 msgid "（尚未加载 ini，可拖入或用左上角按钮选择）"
 msgstr "(No INI loaded — drop a file or click Open INI)"
 
-#: app/ui/parts_pool.py:297
+#: app/ui/parts_pool.py:574
 #, python-brace-format
 msgid "常显 ({n})"
 msgstr "Fixed ({n})"
 
-#: app/ui/parts_pool.py:440
-msgid "常显成员：始终输出，无法拖入切换组；右键可移出常显。"
-msgstr "Always-shown member: always rendered, cannot be dragged into a switch group. Right-click to unfix."
+#: app/ui/parts_pool.py:731
+#, fuzzy
+msgid "已打包"
+msgstr "Unpacked"
 
-#: app/ui/parts_pool.py:442
+#: app/ui/parts_pool.py:735
+#, python-brace-format
+msgid "已打包到「{name}」中，请通过顶部「打包部件」区拖入或管理。"
+msgstr ""
+
+#: app/ui/parts_pool.py:743
+#, fuzzy
+msgid "已加入内置「常显」组，无法拖入其他组；右键可移出常显。"
+msgstr ""
+"Always-shown member: always rendered, cannot be dragged into a switch "
+"group. Right-click to unfix."
+
+#: app/ui/parts_pool.py:745
 msgid "本表"
 msgstr "In Table"
 
-#: app/ui/parts_pool.py:445
+#: app/ui/parts_pool.py:748
 msgid "已加入当前切换表。"
 msgstr "Already in the current switch table."
 
-#: app/ui/parts_pool.py:447
+#: app/ui/parts_pool.py:750
 msgid "其他分组"
 msgstr "Other Group"
 
-#: app/ui/parts_pool.py:452
+#: app/ui/parts_pool.py:755
 #, python-brace-format
 msgid "已被「{name}」占用，跨分支不可重复使用。"
 msgstr "Used by \"{name}\"; cannot be reused across separate branches."
 
-#: app/ui/parts_pool.py:458
+#: app/ui/parts_pool.py:761
 msgid ""
 "该部位不在当前分表的上级已勾选范围内。\n"
 "请先在父档勾选后再加入子组。"
@@ -1459,98 +2074,168 @@ msgstr ""
 "This part is not checked in the parent stage of this split table.\n"
 "Check it in the parent stage first."
 
-#: app/ui/parts_pool.py:461
+#: app/ui/parts_pool.py:764
 msgid "父档常驻"
 msgstr "Base (Passthrough)"
 
-#: app/ui/parts_pool.py:464
+#: app/ui/parts_pool.py:767
 msgid ""
 "当前在上级档位下自动常驻显示。\n"
 "只有当你想在本子组不同档位里单独开关它时，才需要拖入或双击加入右侧表格。"
 msgstr ""
 "Automatically shown as a passthrough base part under this parent stage.\n"
-"Only drag or double-click it into the table if you want this sub-group to toggle it."
+"Only drag or double-click it into the table if you want this sub-group to"
+" toggle it."
 
-#: app/ui/parts_pool.py:470
-msgid "拖入右侧档位矩阵或双击加入当前切换组；右键可加入常显。"
+#: app/ui/parts_pool.py:773
+#, fuzzy
+msgid "拖入右侧档位矩阵或双击加入当前分组；右键可加入常显。"
 msgstr ""
-"Drag to the stage matrix or double-click to add to the current group; right-click to mark Always "
-"Shown."
+"Drag to the stage matrix or double-click to add to the current group; "
+"right-click to mark Always Shown."
 
-#: app/ui/parts_pool.py:480 app/ui/stage_matrix.py:909 app/ui/stage_matrix.py:1567 app/ui/state.py:1302
-msgid "<未命名>"
-msgstr "<Unnamed>"
+#: app/ui/parts_pool.py:800
+#, fuzzy, python-brace-format
+msgid "{name}（{n} 部位）"
+msgstr "{name} ({count})"
 
-#: app/ui/parts_pool.py:529
+#: app/ui/parts_pool.py:806
+msgid "包含部位："
+msgstr ""
+
+#: app/ui/parts_pool.py:847
 #, python-brace-format
 msgid "仅显示「{parent} › {mount}」已勾选的 {n} 个部位"
 msgstr "Showing {n} checked part(s) from \"{parent} › {mount}\""
 
-#: app/ui/parts_pool.py:536
+#: app/ui/parts_pool.py:854
 #, python-brace-format
 msgid "拖入或双击即可由「{child}」控制；留在这里则自动常驻显示。"
-msgstr "Drag or double-click to hand control to \"{child}\"; leave here to stay always shown as base."
+msgstr ""
+"Drag or double-click to hand control to \"{child}\"; leave here to stay "
+"always shown as base."
 
-#: app/ui/parts_pool.py:615
+#: app/ui/parts_pool.py:933
 #, python-brace-format
 msgid "简单跳过 IB · {shown}/{total}"
 msgstr "Simple Skip IB · {shown}/{total}"
 
-#: app/ui/parts_pool.py:621
+#: app/ui/parts_pool.py:939
 #, python-brace-format
 msgid "简单跳过 IB · {count}"
 msgstr "Simple Skip IB · {count}"
 
-#: app/ui/parts_pool.py:650
-msgid "尚未选择切换组"
+#: app/ui/parts_pool.py:978
+#, fuzzy, python-brace-format
+msgid "打包部件 · {shown}/{total}"
+msgstr "Simple Skip IB · {shown}/{total}"
+
+#: app/ui/parts_pool.py:984
+#, fuzzy, python-brace-format
+msgid "打包部件 · {count}"
+msgstr "Simple Skip IB · {count}"
+
+#: app/ui/parts_pool.py:1022
+msgid "加入当前切换表"
+msgstr "Add to Current Table"
+
+#: app/ui/parts_pool.py:1027
+#, fuzzy
+msgid "尚未选择分组"
 msgstr "No Switch Group Selected"
 
-#: app/ui/parts_pool.py:651
-msgid "请先在中栏新建或选择一个普通切换组，再双击或拖入部位。"
+#: app/ui/parts_pool.py:1028
+#, fuzzy
+msgid "请先在中栏新建或选择一个部件组，再双击或拖入部位。"
 msgstr "Create or select a switch group in the middle panel first."
 
-#: app/ui/parts_pool.py:689 app/ui/simple_skip_dialog.py:127
+#: app/ui/parts_pool.py:1092
+msgid "无法打包"
+msgstr ""
+
+#: app/ui/parts_pool.py:1093
+msgid "当前可用原始部位不足 2 个（已打包的部位不能重复打包）。"
+msgstr ""
+
+#: app/ui/parts_pool.py:1116
+#, fuzzy
+msgid "打包失败"
+msgstr "Unpack Failed"
+
+#: app/ui/parts_pool.py:1130
+msgid "确认解散打包件"
+msgstr ""
+
+#: app/ui/parts_pool.py:1131
+#, python-brace-format
+msgid "将解散打包件「{name}」（含 {n} 个原始部位），并把它在切换组、常显组和联动组中的所有引用原地还原为原始部位，原有勾选状态会保留。"
+msgstr ""
+
+#: app/ui/parts_pool.py:1137
+msgid "解散并还原"
+msgstr ""
+
+#: app/ui/parts_pool.py:1160 app/ui/parts_pool.py:1298
+#: app/ui/parts_pool.py:1339
+msgid "移出常显"
+msgstr "Remove from Always Shown"
+
+#: app/ui/parts_pool.py:1160 app/ui/parts_pool.py:1298
+#: app/ui/parts_pool.py:1339
+msgid "加入常显"
+msgstr "Add to Always Shown"
+
+#: app/ui/parts_pool.py:1166
+#, fuzzy
+msgid "重命名打包件…"
+msgstr "Rename Stage…"
+
+#: app/ui/parts_pool.py:1171
+msgid "解散并还原原始部位"
+msgstr ""
+
+#: app/ui/parts_pool.py:1184 app/ui/simple_skip_dialog.py:127
 msgid "Section 名不能为空。"
 msgstr "Section name cannot be empty."
 
-#: app/ui/parts_pool.py:691 app/ui/simple_skip_dialog.py:129
+#: app/ui/parts_pool.py:1186 app/ui/simple_skip_dialog.py:129
 msgid "Section 名前缀必须是 TextureOverride。"
 msgstr "Section name must start with TextureOverride."
 
-#: app/ui/parts_pool.py:693 app/ui/simple_skip_dialog.py:131
+#: app/ui/parts_pool.py:1188 app/ui/simple_skip_dialog.py:131
 msgid "Section 名必须包含 TextureOverride 后缀。"
 msgstr "Section name must include a suffix after TextureOverride."
 
-#: app/ui/parts_pool.py:695 app/ui/simple_skip_dialog.py:135
+#: app/ui/parts_pool.py:1190 app/ui/simple_skip_dialog.py:135
 msgid "Hash 不能为空。"
 msgstr "Hash cannot be empty."
 
-#: app/ui/parts_pool.py:697 app/ui/simple_skip_dialog.py:133
+#: app/ui/parts_pool.py:1192 app/ui/simple_skip_dialog.py:133
 msgid "Section 名不能包含方括号、制表符或换行。"
 msgstr "Section name cannot contain brackets, tabs, or newlines."
 
-#: app/ui/parts_pool.py:699 app/ui/simple_skip_dialog.py:137
+#: app/ui/parts_pool.py:1194 app/ui/simple_skip_dialog.py:137
 msgid "Hash 不能包含换行。"
 msgstr "Hash cannot contain newlines."
 
-#: app/ui/parts_pool.py:704
+#: app/ui/parts_pool.py:1199
 msgid "Section 名与原 ini 中已有 Section 重复。"
 msgstr "Section name conflicts with an existing section in the source INI."
 
-#: app/ui/parts_pool.py:709
+#: app/ui/parts_pool.py:1204
 msgid "Section 名与另一个简单跳过项重复。"
 msgstr "Section name conflicts with another Simple Skip entry."
 
-#: app/ui/parts_pool.py:714
+#: app/ui/parts_pool.py:1209
 msgid "无法保存简单跳过项"
 msgstr "Cannot Save Simple Skip"
 
-#: app/ui/parts_pool.py:772
+#: app/ui/parts_pool.py:1267
 #, python-brace-format
 msgid "将删除 {name} · {hash}。"
 msgstr "This will delete {name} · {hash}."
 
-#: app/ui/parts_pool.py:777
+#: app/ui/parts_pool.py:1272
 msgid ""
 "\n"
 "它也会从常显或当前接管它的切换组中移除。"
@@ -1558,25 +2243,22 @@ msgstr ""
 "\n"
 "It will also be removed from Always Shown or any switch group using it."
 
-#: app/ui/parts_pool.py:778
+#: app/ui/parts_pool.py:1273
 msgid "确认删除简单跳过项"
 msgstr "Confirm Delete Simple Skip"
 
-#: app/ui/parts_pool.py:795 app/ui/parts_pool.py:835
-msgid "加入当前切换表"
-msgstr "Add to Current Table"
-
-#: app/ui/parts_pool.py:803 app/ui/parts_pool.py:843
-msgid "移出常显"
-msgstr "Remove from Always Shown"
-
-#: app/ui/parts_pool.py:803 app/ui/parts_pool.py:843
-msgid "加入常显"
-msgstr "Add to Always Shown"
-
-#: app/ui/parts_pool.py:809
+#: app/ui/parts_pool.py:1304
 msgid "编辑 Section / Hash"
 msgstr "Edit Section / Hash"
+
+#: app/ui/parts_pool.py:1364
+#, python-brace-format
+msgid "将选中的 {n} 项打包为组合件…"
+msgstr ""
+
+#: app/ui/parts_pool.py:1366
+msgid "以此部位创建打包件…"
+msgstr ""
 
 #: app/ui/preview_panel.py:171
 msgid "关闭独立窗口并将 INI 预览收回主界面下方"
@@ -1588,7 +2270,9 @@ msgstr "Pop Out"
 
 #: app/ui/preview_panel.py:175
 msgid "将 INI 预览弹出为独立可调整大小的窗口，腾出档位矩阵高度"
-msgstr "Pop out INI preview into a resizable floating window to free vertical space for the matrix"
+msgstr ""
+"Pop out INI preview into a resizable floating window to free vertical "
+"space for the matrix"
 
 #: app/ui/preview_panel.py:178
 msgid "预览"
@@ -1627,11 +2311,11 @@ msgstr "Preview copied to clipboard."
 msgid "; 预览生成失败：{err}"
 msgstr "; Preview generation failed: {err}"
 
-#: app/ui/preview_panel.py:236 app/ui/preview_panel.py:262
+#: app/ui/preview_panel.py:238 app/ui/preview_panel.py:267
 msgid "; 尚未选择切换组"
 msgstr "; No switch group selected"
 
-#: app/ui/preview_panel.py:283
+#: app/ui/preview_panel.py:296
 msgid "; 尚未加载 ini"
 msgstr "; No INI loaded"
 
@@ -1647,10 +2331,6 @@ msgstr "Close"
 #: app/ui/project_history_dialog.py:150
 msgid "搜索工程名称、游戏或源 ini 路径…"
 msgstr "Search project name, game, or INI path…"
-
-#: app/ui/project_history_dialog.py:152
-msgid "刷新"
-msgstr "Refresh"
 
 #: app/ui/project_history_dialog.py:153
 msgid "重新指向…"
@@ -1683,7 +2363,9 @@ msgstr "(No project files yet)"
 #: app/ui/project_history_dialog.py:164
 #, python-brace-format
 msgid "显示 {shown}/{total} 个工程；双击行或选中后点「打开」加载源 ini。"
-msgstr "Showing {shown}/{total} project(s); double-click or click Open to load the source INI."
+msgstr ""
+"Showing {shown}/{total} project(s); double-click or click Open to load "
+"the source INI."
 
 #: app/ui/project_history_dialog.py:171
 #, python-brace-format
@@ -1692,7 +2374,9 @@ msgstr "{n} project(s) total; double-click or click Open to load the source INI.
 
 #: app/ui/project_history_dialog.py:217
 msgid "源 ini 文件不存在，可使用「重新指向…」迁移工程。"
-msgstr "Source INI file is missing; use \"Relocate…\" to point this project to its new path."
+msgstr ""
+"Source INI file is missing; use \"Relocate…\" to point this project to "
+"its new path."
 
 #: app/ui/project_history_dialog.py:241 app/ui/project_history_dialog.py:260
 #: app/ui/rollback_history_dialog.py:297
@@ -1809,8 +2493,8 @@ msgstr "Images (*.dds *.png *.jpg *.jpeg *.bmp *.tga *.webp)"
 #: app/ui/resource_manager.py:684
 msgid "只登记资源声明，不复制或修改图片。新登记独立保留；取消选图不移除登记。"
 msgstr ""
-"Registers only the Resource declaration without copying or modifying images. New entries stay "
-"saved even if you cancel selection."
+"Registers only the Resource declaration without copying or modifying "
+"images. New entries stay saved even if you cancel selection."
 
 #: app/ui/resource_manager.py:685
 msgid "搜索名称或路径"
@@ -1820,7 +2504,8 @@ msgstr "Search name or path"
 msgid "已引用"
 msgstr "Referenced"
 
-#: app/ui/resource_manager.py:688 app/ui/resource_manager.py:810 app/ui/resource_manager.py:836
+#: app/ui/resource_manager.py:688 app/ui/resource_manager.py:810
+#: app/ui/resource_manager.py:836
 msgid "未引用"
 msgstr "Unreferenced"
 
@@ -1842,7 +2527,9 @@ msgstr "Ignore Alpha (show RGB)"
 
 #: app/ui/resource_manager.py:696
 msgid "仅改变预览，显示透明区域的原始颜色，不修改图片。"
-msgstr "Preview only: show the original colors in transparent areas without modifying the image."
+msgstr ""
+"Preview only: show the original colors in transparent areas without "
+"modifying the image."
 
 #: app/ui/resource_manager.py:697
 msgid "滚轮缩放 · 拖拽平移 · 双击适应窗口"
@@ -1915,7 +2602,9 @@ msgstr "Read-Only Resource"
 
 #: app/ui/resource_manager.py:909
 msgid "源 INI 的名称与路径不能修改，请登记另一资源。"
-msgstr "Source INI resource names and paths are read-only. Register a new resource instead."
+msgstr ""
+"Source INI resource names and paths are read-only. Register a new "
+"resource instead."
 
 #: app/ui/resource_manager.py:927
 msgid "不能移除"
@@ -1924,12 +2613,14 @@ msgstr "Cannot Remove"
 #: app/ui/resource_manager.py:927
 msgid "源资源不可删除；新登记资源须先移除全部引用。"
 msgstr ""
-"Source resources cannot be removed; unregistering a registered resource requires removing all "
-"references first."
+"Source resources cannot be removed; unregistering a registered resource "
+"requires removing all references first."
 
 #: app/ui/resource_manager.py:929
 msgid "仅从工程资源库移除登记，不删除图片文件。"
-msgstr "Removes only the registration from the project library; the image file is not deleted."
+msgstr ""
+"Removes only the registration from the project library; the image file is"
+" not deleted."
 
 #: app/ui/rollback_history_dialog.py:53
 msgid "当前源 ini 不存在"
@@ -2062,8 +2753,8 @@ msgstr "Edit Simple Skip IB"
 #: app/ui/simple_skip_dialog.py:110
 msgid "Section 固定以 TextureOverride 开头；档位矩阵中勾选即显示、未勾选则跳过。"
 msgstr ""
-"Section must start with TextureOverride; checked stages show it, unchecked stages output handling"
-" = skip."
+"Section must start with TextureOverride; checked stages show it, "
+"unchecked stages output handling = skip."
 
 #: app/ui/simple_skip_dialog.py:112
 msgid "Section 名："
@@ -2081,317 +2772,388 @@ msgstr "e.g. SimpleSkipIB"
 msgid "请输入 IB hash"
 msgstr "Enter IB hash"
 
-#: app/ui/stage_matrix.py:390
+#: app/ui/stage_matrix.py:485
 msgid "档位矩阵"
 msgstr "Stage Matrix"
 
-#: app/ui/stage_matrix.py:392
+#: app/ui/stage_matrix.py:487
 msgid "移除末档"
 msgstr "Remove Last Stage"
 
-#: app/ui/stage_matrix.py:393
+#: app/ui/stage_matrix.py:488
 msgid "适用分表："
 msgstr "Split Table:"
 
-#: app/ui/stage_matrix.py:394
+#: app/ui/stage_matrix.py:489
 msgid "扩展到其他上级档位"
 msgstr "Extend to Another Parent Stage"
 
-#: app/ui/stage_matrix.py:395
+#: app/ui/stage_matrix.py:490
 msgid "本表变量："
 msgstr "Table Var:"
 
-#: app/ui/stage_matrix.py:396
+#: app/ui/stage_matrix.py:491
 msgid "不含 $"
 msgstr "No $"
 
-#: app/ui/stage_matrix.py:398
+#: app/ui/stage_matrix.py:493
 msgid "前往父组勾选"
 msgstr "Go Check in Parent"
 
-#: app/ui/stage_matrix.py:399
+#: app/ui/stage_matrix.py:494
 msgid "同级并列子组："
 msgstr "Sibling Sub-groups:"
 
-#: app/ui/stage_matrix.py:400
+#: app/ui/stage_matrix.py:495
 msgid "↳ 已挂子组："
 msgstr "↳ Sub-groups:"
 
-#: app/ui/stage_matrix.py:401
+#: app/ui/stage_matrix.py:496
 msgid "右键表头可重命名/建子组/复制档 · 拖拽可排序"
 msgstr "Right-click header to rename / add sub-group / duplicate · drag to reorder"
 
-#: app/ui/stage_matrix.py:402
+#: app/ui/stage_matrix.py:497
 msgid "右键管理档位或新建子组，按住拖动可调整档位顺序"
 msgstr "Right-click to manage stages or add a sub-group; drag to reorder"
 
-#: app/ui/stage_matrix.py:404
+#: app/ui/stage_matrix.py:499
 msgid "右键可管理部位或将自动常驻项纳入本表切换，拖动可同节内排序"
-msgstr "Right-click to manage parts or promote auto-passthrough rows; drag to reorder within section"
+msgstr ""
+"Right-click to manage parts or promote auto-passthrough rows; drag to "
+"reorder within section"
 
-#: app/ui/stage_matrix.py:542
+#: app/ui/stage_matrix.py:657
 #, python-brace-format
 msgid "点击直接跳转到子组「{name}」的对应分表"
 msgstr "Click to jump to sub-group \"{name}\"'s split table"
 
-#: app/ui/stage_matrix.py:561
+#: app/ui/stage_matrix.py:677
 #, python-brace-format
 msgid "路径：{path}"
 msgstr "Path: {path}"
 
-#: app/ui/stage_matrix.py:563
+#: app/ui/stage_matrix.py:680
 #, python-brace-format
 msgid "返回父组「{name}」"
 msgstr "Back to Parent \"{name}\""
 
-#: app/ui/stage_matrix.py:567
+#: app/ui/stage_matrix.py:686
 #, python-brace-format
 msgid "当 {mount}（{n}档）"
 msgstr "When {mount} ({n} stg)"
 
-#: app/ui/stage_matrix.py:582
+#: app/ui/stage_matrix.py:708
 #, python-brace-format
 msgid "让「{name}」使用同一按键覆盖上级组的其他档位"
 msgstr "Let \"{name}\" use the same key on another parent stage"
 
-#: app/ui/stage_matrix.py:584
+#: app/ui/stage_matrix.py:710
 msgid "上级组已无其他含未使用部位的档位可供扩展"
 msgstr "No other parent stage has unused parts to extend to"
 
-#: app/ui/stage_matrix.py:594
+#: app/ui/stage_matrix.py:720
 #, python-brace-format
 msgid "生效条件：{cond}"
 msgstr "Condition: {cond}"
 
-#: app/ui/stage_matrix.py:596
+#: app/ui/stage_matrix.py:722
 #, python-brace-format
 msgid "仅当满足 {cond} 时，按 {key} 才会切换本表变量 {var}"
 msgstr "Pressing {key} cycles {var} only when {cond}"
 
-#: app/ui/stage_matrix.py:598
+#: app/ui/stage_matrix.py:724
 msgid "(未设按键)"
 msgstr "(No Key)"
 
-#: app/ui/stage_matrix.py:599
+#: app/ui/stage_matrix.py:725
 msgid "(未设变量)"
 msgstr "(No Var)"
 
-#: app/ui/stage_matrix.py:611
+#: app/ui/stage_matrix.py:737
 #, python-brace-format
 msgid "上级档位「{parent} › {mount}」目前未勾选任何部位，左栏暂无可选部位。"
 msgstr ""
-"Parent stage \"{parent} › {mount}\" currently has no checked parts, so no candidates are "
-"available."
+"Parent stage \"{parent} › {mount}\" currently has no checked parts, so no"
+" candidates are available."
 
-#: app/ui/stage_matrix.py:625
+#: app/ui/stage_matrix.py:751
 #, python-brace-format
 msgid "{name} ({key} · 占 {n} 部位)"
 msgstr "{name} ({key} · {n} parts)"
 
-#: app/ui/stage_matrix.py:632
+#: app/ui/stage_matrix.py:759
 #, python-brace-format
 msgid "点击切换到同级并列子组「{name}」"
 msgstr "Click to switch to sibling sub-group \"{name}\""
 
-#: app/ui/stage_matrix.py:817
+#: app/ui/stage_matrix.py:950
 msgid "纳入本表切换"
 msgstr "Move Into This Table"
 
-#: app/ui/stage_matrix.py:823
+#: app/ui/stage_matrix.py:956
 #, python-brace-format
 msgid "已被同级或跨链分组「{name}」占用，无法纳入本表"
-msgstr "Already used by sibling or cross-branch group \"{name}\"; cannot add to this table"
+msgstr ""
+"Already used by sibling or cross-branch group \"{name}\"; cannot add to "
+"this table"
 
-#: app/ui/stage_matrix.py:832
+#: app/ui/stage_matrix.py:965
 msgid "跳转到父组"
 msgstr "Jump to Parent Group"
 
-#: app/ui/stage_matrix.py:838 app/ui/stage_matrix.py:857
+#: app/ui/stage_matrix.py:971 app/ui/stage_matrix.py:990
 msgid "全选此部位"
 msgstr "Check All Stages"
 
-#: app/ui/stage_matrix.py:839 app/ui/stage_matrix.py:860
+#: app/ui/stage_matrix.py:972 app/ui/stage_matrix.py:993
 msgid "清空此部位"
 msgstr "Uncheck All Stages"
 
-#: app/ui/stage_matrix.py:842 app/ui/stage_matrix.py:873
+#: app/ui/stage_matrix.py:975 app/ui/stage_matrix.py:1006
 msgid "从本表移除"
 msgstr "Remove from Table"
 
-#: app/ui/stage_matrix.py:907 app/ui/stage_matrix.py:1564 app/ui/stage_matrix.py:1592
+#: app/ui/stage_matrix.py:1047 app/ui/stage_matrix.py:1779
+#: app/ui/stage_matrix.py:1820
 #, python-brace-format
 msgid "{name} · {hash}"
 msgstr "{name} · {hash}"
 
-#: app/ui/stage_matrix.py:912
+#: app/ui/stage_matrix.py:1051
 msgid "确认移除部位"
 msgstr "Confirm Remove Part"
 
-#: app/ui/stage_matrix.py:913
+#: app/ui/stage_matrix.py:1052
 #, python-brace-format
 msgid ""
 "将从当前切换表移除：{label}\n"
 "（不影响左栏来源或原 ini 内容；若子组引用了此部位也会同步移除）"
 msgstr ""
 "Remove from current table: {label}\n"
-"(Does not alter source INI; any child references to this part will also be removed)"
+"(Does not alter source INI; any child references to this part will also "
+"be removed)"
 
-#: app/ui/stage_matrix.py:925
+#: app/ui/stage_matrix.py:1064
 msgid "已移除"
 msgstr "Removed"
 
-#: app/ui/stage_matrix.py:943
+#: app/ui/stage_matrix.py:1082
+#, fuzzy
+msgid "全部勾选显示"
+msgstr "All"
+
+#: app/ui/stage_matrix.py:1085
+msgid "全部取消勾选"
+msgstr ""
+
+#: app/ui/stage_matrix.py:1093
 msgid "重命名档位…"
 msgstr "Rename Stage…"
 
-#: app/ui/stage_matrix.py:948
+#: app/ui/stage_matrix.py:1098
 msgid "在此档位下新建子组…"
 msgstr "New Sub-group Under Stage…"
 
-#: app/ui/stage_matrix.py:955
+#: app/ui/stage_matrix.py:1105
 msgid "跳转到子组"
 msgstr "Jump to Sub-group"
 
-#: app/ui/stage_matrix.py:965
+#: app/ui/stage_matrix.py:1115
 msgid "复制此档位"
 msgstr "Duplicate Stage"
 
-#: app/ui/stage_matrix.py:967
+#: app/ui/stage_matrix.py:1117
 msgid "全选本档"
 msgstr "Check All in Stage"
 
-#: app/ui/stage_matrix.py:970
+#: app/ui/stage_matrix.py:1120
 msgid "清空本档"
 msgstr "Clear Stage"
 
-#: app/ui/stage_matrix.py:1009
+#: app/ui/stage_matrix.py:1159
 msgid "该档位没有尚未被其他子组占用的部位。"
 msgstr "This stage has no remaining parts unused by other sub-groups."
 
-#: app/ui/stage_matrix.py:1037 app/ui/stage_matrix.py:1051
+#: app/ui/stage_matrix.py:1187 app/ui/stage_matrix.py:1201
 msgid "确认删除档位"
 msgstr "Confirm Delete Stage"
 
-#: app/ui/stage_matrix.py:1039
+#: app/ui/stage_matrix.py:1189
 #, python-brace-format
 msgid ""
 "档位「{label}」下挂有子组。\n"
 "若子组还有其他分表，将解除此分表并丢弃其勾选配置；若这是子组最后一个分表，将被禁止。"
 msgstr ""
 "Stage \"{label}\" has mounted sub-group(s).\n"
-"If a sub-group has other split tables, this split table will be detached; if it is the last split"
-" table, deletion is blocked."
+"If a sub-group has other split tables, this split table will be detached;"
+" if it is the last split table, deletion is blocked."
 
-#: app/ui/stage_matrix.py:1052
+#: app/ui/stage_matrix.py:1202
 #, python-brace-format
 msgid "将删除档位「{label}」及其已勾选的 {n} 项部位配置。"
 msgstr "Delete stage \"{label}\" and its {n} checked part(s)."
 
-#: app/ui/stage_matrix.py:1066
+#: app/ui/stage_matrix.py:1216
 msgid "无法删除档位"
 msgstr "Cannot Delete Stage"
 
-#: app/ui/stage_matrix.py:1067
+#: app/ui/stage_matrix.py:1217
 msgid "该档位下挂有子组。"
 msgstr "This stage has mounted sub-group(s)."
 
-#: app/ui/stage_matrix.py:1073
+#: app/ui/stage_matrix.py:1223
 msgid "档位已删除"
 msgstr "Stage Deleted"
 
-#: app/ui/stage_matrix.py:1115 app/ui/stage_matrix.py:1378 app/ui/stage_matrix.py:1440
-#: app/ui/stage_matrix.py:1524
+#: app/ui/stage_matrix.py:1266 app/ui/stage_matrix.py:1551
+#: app/ui/stage_matrix.py:1627 app/ui/stage_matrix.py:1634
+#: app/ui/stage_matrix.py:1727
 msgid "(无档位)"
 msgstr "(No Stages)"
 
-#: app/ui/stage_matrix.py:1282 app/ui/stage_matrix.py:1354
-msgid "常驻"
-msgstr "Base"
-
-#: app/ui/stage_matrix.py:1292
+#: app/ui/stage_matrix.py:1445
 #, python-brace-format
 msgid ""
 "来自「{parent} › {mount}」的自动常驻部位：在本表全部档位自动一起显示，无需重复拖入。\n"
 "若要在本表各档位单独控制，请右键行头选择「纳入本表切换」或从左栏拖入。"
 msgstr ""
-"Auto-passthrough part from \"{parent} › {mount}\": always shown in every stage of this table "
-"without dragging.\n"
-"Right-click the row header and choose \"Move Into This Table\" (or drag from the left) to toggle "
-"it per stage."
+"Auto-passthrough part from \"{parent} › {mount}\": always shown in every "
+"stage of this table without dragging.\n"
+"Right-click the row header and choose \"Move Into This Table\" (or drag "
+"from the left) to toggle it per stage."
 
-#: app/ui/stage_matrix.py:1348
+#: app/ui/stage_matrix.py:1483
+msgid "始终跳过"
+msgstr ""
+
+#: app/ui/stage_matrix.py:1491
+msgid "未勾选的简单跳过 IB 将无条件输出 handling = skip（始终跳过）；勾选后恢复显示。"
+msgstr ""
+
+#: app/ui/stage_matrix.py:1521
 #, python-brace-format
 msgid "已交由子组「{child}」控制：本勾选仅作为候选来源，实际由子组档位决定显示，不会在父档重复输出。"
 msgstr ""
-"Controlled by sub-group \"{child}\": checked here only as candidate pool; rendered by the sub-"
-"group without duplicating in parent."
+"Controlled by sub-group \"{child}\": checked here only as candidate pool;"
+" rendered by the sub-group without duplicating in parent."
 
-#: app/ui/stage_matrix.py:1361
+#: app/ui/stage_matrix.py:1534
 msgid "本档常驻：未被子组接管，切到此父档时自动直接输出一次。"
-msgstr "Passthrough base: not taken by any sub-group; rendered once automatically under this parent stage."
+msgstr ""
+"Passthrough base: not taken by any sub-group; rendered once automatically"
+" under this parent stage."
 
-#: app/ui/stage_matrix.py:1377
+#: app/ui/stage_matrix.py:1550
 msgid "从中栏选择一个切换组，或点击「新建分组」开始配置。"
-msgstr "Select a switch group in the middle panel, or click \"New Group\" to begin."
+msgstr ""
+"Select a switch group in the middle panel, or click \"New Group\" to "
+"begin."
 
-#: app/ui/stage_matrix.py:1426
+#: app/ui/stage_matrix.py:1601
+msgid "把左栏的部位拖到这里（或双击左栏部位）加入常显；普通部位默认勾选（常显），简单跳过 IB 默认不勾选（始终跳过）。"
+msgstr ""
+
+#: app/ui/stage_matrix.py:1605
+#, fuzzy
+msgid "把左栏的部位拖到这里（或双击左栏部位）加入当前联动组；勾选的部位将在生效前提满足时显示。"
+msgstr ""
+"Drag parts from the left (or double-click them) to add to the current "
+"group."
+
+#: app/ui/stage_matrix.py:1609
+#, fuzzy
+msgid "把左栏的部位拖到这里（或双击左栏部位）加入当前固定组；勾选即显示，未勾选的简单跳过 IB 将始终跳过。"
+msgstr ""
+"Drag parts from the left (or double-click them) to add to the current "
+"group."
+
+#: app/ui/stage_matrix.py:1611 app/ui/stage_matrix.py:1682
+#, fuzzy
+msgid "显示"
+msgstr "Show Window"
+
+#: app/ui/stage_matrix.py:1615
 #, python-brace-format
 msgid "从左栏拖入（或双击）需要按 {key} 切换的部位；未拖入的「{parent} › {mount}」部位会自动常驻显示，无需重复加入。"
 msgstr ""
-"Drag or double-click parts from the left to toggle with {key}; un-dragged parts from \"{parent} ›"
-" {mount}\" stay automatically shown as base."
+"Drag or double-click parts from the left to toggle with {key}; un-dragged"
+" parts from \"{parent} › {mount}\" stay automatically shown as base."
 
-#: app/ui/stage_matrix.py:1429
+#: app/ui/stage_matrix.py:1618
 msgid "按键"
 msgstr "key"
 
-#: app/ui/stage_matrix.py:1435
+#: app/ui/stage_matrix.py:1629
 msgid "把左栏的部位拖到这里（或双击左栏部位）加入当前切换组。"
-msgstr "Drag parts from the left (or double-click them) to add to the current group."
+msgstr ""
+"Drag parts from the left (or double-click them) to add to the current "
+"group."
 
-#: app/ui/stage_matrix.py:1449
+#: app/ui/stage_matrix.py:1643
 msgid "下方灰色项为父档自动常驻；从左侧拖入或双击部位（或右键行头「纳入本表切换」）即可纳入本表切换。"
 msgstr ""
-"Grey rows below are auto-passthrough from the parent stage; drag/double-click parts from the left"
-" (or right-click a row header → \"Move Into This Table\") to switch them here."
+"Grey rows below are auto-passthrough from the parent stage; drag/double-"
+"click parts from the left (or right-click a row header → \"Move Into This"
+" Table\") to switch them here."
 
-#: app/ui/stage_matrix.py:1495
+#: app/ui/stage_matrix.py:1682
+#, fuzzy, python-brace-format
+msgid "显示 ({n})"
+msgstr "Fixed ({n})"
+
+#: app/ui/stage_matrix.py:1686
+msgid "单列显示模式：勾选 = 显示；未勾选的普通部位隐藏，未勾选的简单跳过 IB 输出无条件 handling = skip（始终跳过）。"
+msgstr ""
+
+#: app/ui/stage_matrix.py:1698
 #, python-brace-format
 msgid "{label} (空)"
 msgstr "{label} (Empty)"
 
-#: app/ui/stage_matrix.py:1506
+#: app/ui/stage_matrix.py:1709
 msgid "当前档位为空：切到此档时会隐藏本表全部部位。"
 msgstr "Empty stage: switching to this stage hides all parts in this table."
 
-#: app/ui/stage_matrix.py:1509
+#: app/ui/stage_matrix.py:1712
 #, python-brace-format
 msgid "另含 {n} 项来自父档的自动常驻部位（灰色锁定行）。"
-msgstr "Plus {n} auto-passthrough part(s) from the parent stage (locked grey rows)."
+msgstr ""
+"Plus {n} auto-passthrough part(s) from the parent stage (locked grey "
+"rows)."
 
-#: app/ui/stage_matrix.py:1515
+#: app/ui/stage_matrix.py:1718
 #, python-brace-format
 msgid "已挂子组：{names}"
 msgstr "Sub-groups: {names}"
 
-#: app/ui/stage_matrix.py:1519
+#: app/ui/stage_matrix.py:1722
 msgid "右键可重命名、建子组、复制或删除此档"
 msgstr "Right-click to rename, create sub-group, duplicate, or delete this stage"
 
-#: app/ui/stage_matrix.py:1535
+#: app/ui/stage_matrix.py:1738
+msgid "打包部件"
+msgstr ""
+
+#: app/ui/stage_matrix.py:1739
+msgid "打包部件（每个打包件占一行，写回时自动拆回各自原 Section）"
+msgstr ""
+
+#: app/ui/stage_matrix.py:1741
 msgid "简单跳过 IB"
 msgstr "Simple Skip IB"
 
-#: app/ui/stage_matrix.py:1540
+#: app/ui/stage_matrix.py:1742
 msgid "简单跳过 IB 成员组（勾选即显示，未勾选档位自动输出 handling = skip）"
-msgstr "Simple Skip IB group (checked = shown; unchecked stages output handling = skip)"
+msgstr ""
+"Simple Skip IB group (checked = shown; unchecked stages output handling ="
+" skip)"
 
-#: app/ui/stage_matrix.py:1569
+#: app/ui/stage_matrix.py:1784
 #, python-brace-format
 msgid "{label}  [自动常驻]"
 msgstr "{label}  [Auto Base]"
 
-#: app/ui/stage_matrix.py:1571
+#: app/ui/stage_matrix.py:1786
 #, python-brace-format
 msgid ""
 "{detail}\n"
@@ -2401,89 +3163,132 @@ msgid ""
 msgstr ""
 "{detail}\n"
 "\n"
-"Auto-passthrough (from \"{parent} › {mount}\"): always rendered across all stages of this branch "
-"and locked.\n"
-"Right-click the row header → \"Move Into This Table\" (or drag from the left) to toggle it per "
-"stage."
+"Auto-passthrough (from \"{parent} › {mount}\"): always rendered across "
+"all stages of this branch and locked.\n"
+"Right-click the row header → \"Move Into This Table\" (or drag from the "
+"left) to toggle it per stage."
 
-#: app/ui/stage_matrix.py:1674
+#: app/ui/stage_matrix.py:1906
 #, python-brace-format
 msgid "重命名档 {n}"
 msgstr "Rename Stage {n}"
 
-#: app/ui/stage_matrix.py:1678
+#: app/ui/stage_matrix.py:1910
 #, python-brace-format
 msgid "仅用于界面显示与嵌套分表识别，不影响 INI 写回；留空可恢复默认「档 {n}」。"
-msgstr "Display name only (does not affect INI output); leave blank to restore \"Stage {n}\"."
+msgstr ""
+"Display name only (does not affect INI output); leave blank to restore "
+"\"Stage {n}\"."
 
-#: app/ui/stage_matrix.py:1686
+#: app/ui/stage_matrix.py:1918
 msgid "例如 穿鞋 / 裸足 / 白丝"
 msgstr "e.g. Shoes / Barefoot / Stockings"
 
-#: app/ui/stage_matrix.py:1704
+#: app/ui/stage_matrix.py:1936
 #, python-brace-format
 msgid "选择挂载到「{name}」的哪个档位："
 msgstr "Select which stage of \"{name}\" to mount under:"
 
-#: app/ui/stage_matrix.py:1707
+#: app/ui/stage_matrix.py:1939
 msgid "只有含未使用部位的档位可以挂载。"
 msgstr "Only stages with unused parts can be mounted."
 
-#: app/ui/state.py:211
+#: app/ui/state.py:196
+msgid "内置「常显」组不支持修改按键切换开关。"
+msgstr ""
+
+#: app/ui/state.py:201
+msgid "子组必须保持启用按键切换。"
+msgstr ""
+
+#: app/ui/state.py:203
+#, fuzzy, python-brace-format
+msgid "切换组「{name}」下还有子切换组，请先移出或删除子组后再关闭按键切换。"
+msgstr "Group \"{name}\" still has nested sub-group(s). Delete them first."
+
+#: app/ui/state.py:355
+#, fuzzy
+msgid "打包件名称不能为空。"
+msgstr "Variable name cannot be empty."
+
+#: app/ui/state.py:360
+msgid "只能打包普通部位（不支持简单跳过或嵌套打包）。"
+msgstr ""
+
+#: app/ui/state.py:366
+msgid "请至少选择 2 个不同部位进行打包。"
+msgstr ""
+
+#: app/ui/state.py:370
+#, python-brace-format
+msgid "部位「{label}」已属于其他打包件。"
+msgstr ""
+
+#: app/ui/state.py:385
+msgid "所选部位当前所在切换组或勾选档位不一致，请先移出冲突组后再打包。"
+msgstr ""
+
+#: app/ui/state.py:605
 msgid "此贴图槽不能加入当前换色组"
 msgstr "This texture slot cannot be added to the current color group"
 
-#: app/ui/state.py:214
+#: app/ui/state.py:608
 msgid "请先选择默认冲突的资源"
 msgstr "Please resolve the default texture conflict first"
 
-#: app/ui/state.py:237
+#: app/ui/state.py:631
 msgid "默认档不能沿用自身"
 msgstr "Default stage cannot inherit from itself"
 
-#: app/ui/state.py:252
+#: app/ui/state.py:646
 #, python-brace-format
 msgid "{group} / {slot} / 档 {stage}"
 msgstr "{group} / {slot} / Stage {stage}"
 
-#: app/ui/state.py:258 app/ui/state.py:265
+#: app/ui/state.py:652 app/ui/state.py:659
 msgid "源 INI："
 msgstr "Source INI: "
 
-#: app/ui/state.py:264
+#: app/ui/state.py:658
 msgid "请先打开 INI"
 msgstr "Please open an INI first"
 
-#: app/ui/state.py:266
+#: app/ui/state.py:660
 msgid "源资源或已有外部引用的资源不能修改"
 msgstr "Source resources or externally referenced resources cannot be edited"
 
-#: app/ui/state.py:287
+#: app/ui/state.py:681
 msgid "资源已引用或属于源 INI，不能移除登记"
 msgstr "Referenced or source INI resources cannot be unregistered"
 
-#: app/ui/state.py:734 app/ui/state.py:736
+#: app/ui/state.py:800
+msgid "内置「常显」组不可删除。"
+msgstr ""
+
+#: app/ui/state.py:1151 app/ui/state.py:1153
 #, python-brace-format
 msgid "子组 {n}"
 msgstr "Sub-group {n}"
 
-#: app/ui/state.py:771
+#: app/ui/state.py:1194
 msgid "至少保留一个分表；若不再需要请直接删除整个子组。"
-msgstr "Keep at least one split table; delete the entire sub-group if no longer needed."
+msgstr ""
+"Keep at least one split table; delete the entire sub-group if no longer "
+"needed."
 
-#: app/ui/state.py:776
+#: app/ui/state.py:1199
 #, python-brace-format
 msgid "此分表下挂有下级子组「{name}」的唯一分表，请先删除该下级子组。"
 msgstr ""
-"This split table hosts the only split table of nested sub-group \"{name}\". Delete that sub-group"
-" first."
+"This split table hosts the only split table of nested sub-group "
+"\"{name}\". Delete that sub-group first."
 
-#: app/ui/state.py:1026
+#: app/ui/state.py:1474
 #, python-brace-format
 msgid "{name} 副本"
 msgstr "{name} Copy"
 
-#: app/ui/state.py:1106
+#: app/ui/state.py:1554
 msgid ""
 "该档位下挂有子组，且这是子组最后一个挂载点。\n"
 "请先删除该档位下的子组。"
@@ -2491,93 +3296,97 @@ msgstr ""
 "This stage hosts a sub-group's last remaining split table.\n"
 "Delete the sub-group first."
 
-#: app/ui/state.py:1113
+#: app/ui/state.py:1561
 #, python-brace-format
 msgid "该档位下的子组「{child}」还挂有下级子组「{gc}」，请先删除下级子组。"
-msgstr "Sub-group \"{child}\" under this stage still has nested sub-group \"{gc}\". Delete it first."
+msgstr ""
+"Sub-group \"{child}\" under this stage still has nested sub-group "
+"\"{gc}\". Delete it first."
 
-#: app/ui/state.py:1142
+#: app/ui/state.py:1590
 #, python-brace-format
 msgid "已删除档位 {n}，并解除其下挂载的子组。"
 msgstr "Deleted Stage {n} and detached its mounted sub-group(s)."
 
-#: app/ui/state.py:1297 app/ui/state.py:1307
+#: app/ui/state.py:1745 app/ui/state.py:1761
 msgid "空档位"
 msgstr "Empty Stage"
 
-#: app/ui/state.py:1309
+#: app/ui/state.py:1763
 #, python-brace-format
 msgid "1 部位：{first}"
 msgstr "1 part: {first}"
 
-#: app/ui/state.py:1310
+#: app/ui/state.py:1764
 #, python-brace-format
 msgid "{count} 部位：{first} 等"
 msgstr "{count} parts: {first}…"
 
-#: app/ui/state.py:1320
+#: app/ui/state.py:1774
 #, python-brace-format
 msgid "分表 {n}"
 msgstr "Table {n}"
 
-#: app/ui/state.py:1387
+#: app/ui/state.py:1849
 msgid "变量名不能为空。"
 msgstr "Variable name cannot be empty."
 
-#: app/ui/state.py:1390
+#: app/ui/state.py:1852
 msgid "变量名只能包含英文字母、数字和下划线，且不能以数字开头。"
 msgstr ""
-"Variable name may only contain ASCII letters, digits, and underscores, and cannot start with a "
-"digit."
+"Variable name may only contain ASCII letters, digits, and underscores, "
+"and cannot start with a digit."
 
-#: app/ui/state.py:1394
+#: app/ui/state.py:1856
 msgid "变量名不能使用保留变量 $active。"
 msgstr "Variable name cannot use reserved variable $active."
 
-#: app/ui/state.py:1396
+#: app/ui/state.py:1858
 #, python-brace-format
 msgid "变量 {var} 已在原 INI 的 [Constants] 中定义，请换一个变量名。"
-msgstr "Variable {var} is already defined in source INI [Constants]; choose another name."
+msgstr ""
+"Variable {var} is already defined in source INI [Constants]; choose "
+"another name."
 
-#: app/ui/state.py:1408
+#: app/ui/state.py:1872
 #, python-brace-format
 msgid "变量 {var} 已被「{name}」使用。"
 msgstr "Variable {var} is already used by \"{name}\"."
 
-#: app/ui/state.py:1413
+#: app/ui/state.py:1877
 #, python-brace-format
 msgid "变量 {var} 已被换色组「{name}」使用。"
 msgstr "Variable {var} is already used by color group \"{name}\"."
 
-#: app/ui/state.py:1435
+#: app/ui/state.py:1901
 msgid "按键不能为空。"
 msgstr "Key cannot be empty."
 
-#: app/ui/state.py:1437
+#: app/ui/state.py:1903
 msgid "按键与反向按键不能相同。"
 msgstr "Key and back key cannot be identical."
 
-#: app/ui/state.py:1459
+#: app/ui/state.py:1925
 #, python-brace-format
 msgid "按键 {key} 与「{name}」重复。"
 msgstr "Key {key} conflicts with \"{name}\"."
 
-#: app/ui/state.py:1473
+#: app/ui/state.py:1939
 #, python-brace-format
 msgid "按键 {key} 与换色组「{name}」重复。"
 msgstr "Key {key} conflicts with color group \"{name}\"."
 
-#: app/ui/state.py:1523
+#: app/ui/state.py:1989
 #, python-brace-format
 msgid "{name} › 档 {stage}"
 msgstr "{name} › Stage {stage}"
 
-#: app/ui/state.py:1535
+#: app/ui/state.py:2001
 #, python-brace-format
 msgid "并级联移除了子组挂载点中的同一成员：{list}"
 msgstr "Also cascade-removed from child split table(s): {list}"
 
-#: app/ui/state.py:1725
+#: app/ui/state.py:2202
 #, python-brace-format
 msgid "切换组「{name}」下还有子切换组，请先删除子组。"
 msgstr "Group \"{name}\" still has nested sub-group(s). Delete them first."
@@ -2601,8 +3410,8 @@ msgstr "Enable Texture Slot"
 #: app/ui/texture_pool.py:53
 msgid "此槽目前被注释；加入并保存后将启用。取消不改变原文。"
 msgstr ""
-"This slot is currently commented out; adding and saving will enable it. Cancel leaves the source "
-"unchanged."
+"This slot is currently commented out; adding and saving will enable it. "
+"Cancel leaves the source unchanged."
 
 #: app/ui/texture_pool.py:56
 msgid "启用并加入"
@@ -2614,103 +3423,225 @@ msgstr "Choose Default Texture"
 
 #: app/ui/texture_pool.py:64
 msgid "同一 hash 的来源指向不同资源，必须明确选择，不会自动采用第一张。"
-msgstr "Multiple sources with this hash reference different resources. Please pick the default explicitly."
+msgstr ""
+"Multiple sources with this hash reference different resources. Please "
+"pick the default explicitly."
 
-#: app/ui/texture_pool.py:171
+#: app/ui/texture_pool.py:182
 msgid "贴图池"
 msgstr "Texture Pool"
 
-#: app/ui/texture_pool.py:172
+#: app/ui/texture_pool.py:183
 msgid "管理资源"
 msgstr "Manage Resources"
 
-#: app/ui/texture_pool.py:174
+#: app/ui/texture_pool.py:185
 msgid "搜索槽名、来源、hash 或资源"
 msgstr "Search slot, source, hash, or resource"
 
-#: app/ui/texture_pool.py:200
+#: app/ui/texture_pool.py:211
 msgid "已是最新"
 msgstr "Up to Date"
 
-#: app/ui/texture_pool.py:201
+#: app/ui/texture_pool.py:212
 msgid "源 INI 文件自上次读取以来没有变化。"
 msgstr "Source INI has not changed since last reload."
 
-#: app/ui/texture_pool.py:252
+#: app/ui/texture_pool.py:263
 msgid "独立 hash 槽"
 msgstr "Standalone Hash Slots"
 
-#: app/ui/texture_pool.py:268
+#: app/ui/texture_pool.py:279
 #, python-brace-format
 msgid "合并 {n} 来源"
 msgstr "{n} Merged Sources"
 
-#: app/ui/texture_pool.py:270
+#: app/ui/texture_pool.py:281
 msgid "只读"
 msgstr "Read-Only"
 
-#: app/ui/texture_pool.py:272
+#: app/ui/texture_pool.py:283
 #, python-brace-format
 msgid "已加入：{name}"
 msgstr "Added: {name}"
 
-#: app/ui/texture_pool.py:274
+#: app/ui/texture_pool.py:285
 msgid "默认冲突"
 msgstr "Default Conflict"
 
-#: app/ui/texture_pool.py:276
+#: app/ui/texture_pool.py:287
 msgid "未生效"
 msgstr "Inactive"
 
-#: app/ui/texture_pool.py:278
+#: app/ui/texture_pool.py:289
 msgid "未接管"
 msgstr "Unmanaged"
 
-#: app/ui/texture_pool.py:280
+#: app/ui/texture_pool.py:291
 msgid "来源变化"
 msgstr "Source Changed"
 
-#: app/ui/texture_pool.py:291
+#: app/ui/texture_pool.py:302
 #, python-brace-format
 msgid "共 {n} 处同 hash 来源合并为此槽"
 msgstr "{n} sources sharing this hash are merged into one slot"
 
-#: app/ui/texture_pool.py:293
+#: app/ui/texture_pool.py:304
 msgid "存在默认图冲突：加入时须明确选择默认资源"
 msgstr "Default conflict: you must choose the default resource when adding"
 
-#: app/ui/texture_pool.py:295
+#: app/ui/texture_pool.py:306
 msgid "包含已注释来源：加入并保存后将启用"
 msgstr "Contains commented source: will be enabled after adding and saving"
 
-#: app/ui/texture_pool.py:297
+#: app/ui/texture_pool.py:308
 msgid "来源已发生变化：请在矩阵中移出后重新加入以确认"
 msgstr "Source has changed: remove from matrix and re-add to confirm"
 
-#: app/ui/texture_pool.py:299
+#: app/ui/texture_pool.py:310
 #, python-brace-format
 msgid "只读原因：{reason}"
 msgstr "Read-only reason: {reason}"
 
-#: app/ui/texture_pool.py:328
+#: app/ui/texture_pool.py:339
 msgid "（已注释）"
 msgstr " (Commented)"
 
-#: app/ui/texture_pool.py:336
+#: app/ui/texture_pool.py:347
 #, python-brace-format
 msgid "{name}（{count}）"
 msgstr "{name} ({count})"
 
-#: app/ui/texture_pool.py:342
+#: app/ui/texture_pool.py:353
 msgid "拖入右侧换色矩阵，或右键加入。来源不是部件绑定。"
-msgstr "Drag to the color matrix or right-click to add. Sources are locations, not part bindings."
+msgstr ""
+"Drag to the color matrix or right-click to add. Sources are locations, "
+"not part bindings."
 
-#: app/ui/texture_pool.py:344
+#: app/ui/texture_pool.py:355
 msgid "未发现可识别的贴图槽；可打开资源管理。登记资源不会自动新造槽。"
 msgstr ""
-"No recognizable texture slots found. You can still open Resource Manager; registering resources "
-"does not create slots."
+"No recognizable texture slots found. You can still open Resource Manager;"
+" registering resources does not create slots."
 
-#: app/ui/texture_pool.py:361
+#: app/ui/texture_pool.py:372
 msgid "加入当前换色组"
 msgstr "Add to Current Color Group"
+
+#~ msgid "普通切换组"
+#~ msgstr "Switch Group"
+
+#~ msgid "条件联动组"
+#~ msgstr ""
+
+#~ msgid "联动 {n}"
+#~ msgstr "Stage {n}"
+
+#~ msgid "删除联动组"
+#~ msgstr "Delete Color Group"
+
+#~ msgid "将删除联动组「{name}」（含 {triggers} 项监听目标、{members} 项受控成员）。"
+#~ msgstr ""
+
+#~ msgid "任一显示"
+#~ msgstr ""
+
+#~ msgid "全不显示"
+#~ msgstr ""
+
+#~ msgid "{mode} · 监听 {t} · 受控 {m}"
+#~ msgstr ""
+
+#~ msgid "普通切换组 · 生效条件：$active == 1"
+#~ msgstr "Switch Group · Active Condition: $active == 1"
+
+#~ msgid "联动组名："
+#~ msgstr "Group Name:"
+
+#~ msgid "例如：上衣连接"
+#~ msgstr ""
+
+#~ msgid "触发条件："
+#~ msgstr ""
+
+#~ msgid "清理失效依赖"
+#~ msgstr ""
+
+#~ msgid "监听目标"
+#~ msgstr ""
+
+#~ msgid "搜索普通切换组中的部位或打包件…"
+#~ msgstr ""
+
+#~ msgid "当前普通切换组中还没有已纳管的部位。请先在普通切换组中加入部位，再回来勾选监听目标。"
+#~ msgstr ""
+
+#~ msgid "受控输出成员"
+#~ msgstr ""
+
+#~ msgid "从左栏拖入（或双击）需要随条件自动显示/隐藏的部位、打包件或简单跳过项。"
+#~ msgstr ""
+
+#~ msgid "[打包件] {id}"
+#~ msgstr ""
+
+#~ msgid "[打包] {name}（{n} 部位）"
+#~ msgstr "{name} ({count})"
+
+#~ msgid "{name} · {hash}  [简单跳过]"
+#~ msgstr "{name} · {hash}"
+
+#~ msgid "从联动组移除"
+#~ msgstr ""
+
+#~ msgid "生效条件：尚未勾选监听目标（暂不输出）"
+#~ msgstr ""
+
+#~ msgid "生效条件：恒真（受控成员将始终输出）"
+#~ msgstr ""
+
+#~ msgid "生效条件：恒假（当前条件下不会输出）"
+#~ msgstr ""
+
+#~ msgid "生效条件：if {cond}"
+#~ msgstr "Condition: {cond}"
+
+#~ msgid "⚠ 存在 {n} 项失效依赖（已不在普通切换组中）：{names}"
+#~ msgstr ""
+
+#~ msgid "⚠ {label}  [失效依赖]"
+#~ msgstr "{label}  [Auto Base]"
+
+#~ msgid "该成员已不在任何普通切换组中，取消勾选或点击上方「清理失效依赖」即可移除。"
+#~ msgstr ""
+
+#~ msgid "已选 {selected} / 可选 {total}"
+#~ msgstr ""
+
+#~ msgid "共 {n} 项"
+#~ msgstr "Shared {ns}"
+
+#~ msgid "本联动组"
+#~ msgstr ""
+
+#~ msgid "已作为受控成员归属联动组「{name}」，不可重复分配。"
+#~ msgstr ""
+
+#~ msgid "拖入右侧联动组或双击加入作为受控输出成员；右键可加入常显。"
+#~ msgstr ""
+#~ "Drag to the stage matrix or "
+#~ "double-click to add to the current"
+#~ " group; right-click to mark Always"
+#~ " Shown."
+
+#~ msgid "加入当前联动组"
+#~ msgstr "Add to Current Color Group"
+
+#~ msgid "当前可用原始部位不足 2 个（已打包或已归属联动组的部位不能重复打包）。"
+#~ msgstr ""
+
+#~ msgid "部位「{label}」已属于联动组，请先移出后再打包。"
+#~ msgstr ""
+
+#~ msgid "所选部位部分在常显中、部分不在，请先统一归属后再打包。"
+#~ msgstr ""
