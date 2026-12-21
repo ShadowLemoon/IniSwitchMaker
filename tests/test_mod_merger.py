@@ -1303,5 +1303,1014 @@ class ModMergerCoreTests(unittest.TestCase):
                 )
 
 
+def _write_file(path: Path, content: str, *, encoding: str = "utf-8") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding=encoding)
+    return path
+
+
+def _write_bytes(path: Path, data: bytes = b"DDS ") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
+def _outfit_ini(
+    name: str,
+    body_hash: str = "aaaa1111",
+    *,
+    extra_hash: str | None = None,
+    tex_file: str | None = None,
+    namespace: str | None = None,
+    extra_sections: str = "",
+) -> str:
+    lines: list[str] = []
+    if namespace:
+        lines.append(f"namespace = {namespace}")
+    lines.extend(
+        [
+            f"[TextureOverride{name}Position]",
+            f"hash = {body_hash}",
+            "vb0 = ResourcePos",
+            "",
+        ]
+    )
+    if extra_hash:
+        lines.extend(
+            [
+                f"[TextureOverride{name}Diffuse]",
+                f"hash = {extra_hash}",
+                "ps-t0 = ResourceDiff",
+                "",
+            ]
+        )
+    if tex_file:
+        lines.extend(
+            [
+                "[ResourcePos]",
+                f"filename = {tex_file}",
+                "",
+            ]
+        )
+    if extra_sections:
+        lines.append(extra_sections)
+    return "\n".join(lines) + "\n"
+
+
+def _inline_merged_ini(
+    merged_entries: list[str],
+    *,
+    body_hash: str = "aaaa1111",
+    keys: list[tuple[str, str, str]] | None = None,
+    namespace: str | None = None,
+    namespace_before_header: bool = False,
+    present_math: bool = False,
+    resource_files: list[str] | None = None,
+    char_prefix: str = "Navia",
+) -> str:
+    keys = keys or [("KeySwap", "VK_RIGHT", "$swapvar")]
+    lines: list[str] = []
+    if namespace and namespace_before_header:
+        lines.append(f"namespace = {namespace}")
+    lines.append(f"; Merged Mod: {', '.join(merged_entries)}")
+    if namespace and not namespace_before_header:
+        lines.append(f"namespace = {namespace}")
+    lines.extend(["", "[Constants]", "global persist $swapvar = 0", "global $active = 0", ""])
+    for sec_name, key_val, var_name in keys:
+        lines.extend(
+            [
+                f"[{sec_name}]",
+                "condition = $active == 1",
+                f"key = {key_val}",
+                "type = cycle",
+                f"{var_name} = {','.join(str(i) for i in range(max(2, len(merged_entries))))}",
+                "",
+            ]
+        )
+    lines.append("[Present]")
+    if present_math:
+        lines.append("$swapvar = $skin1 + $skin2")
+    lines.extend(["post $active = 0", ""])
+    lines.extend(
+        [
+            f"[TextureOverride{char_prefix}Position]",
+            f"hash = {body_hash}",
+            f"run = CommandList{char_prefix}Position",
+            "$active = 1",
+            "",
+            f"[CommandList{char_prefix}Position]",
+        ]
+    )
+    for idx in range(max(2, len(merged_entries))):
+        cond = "if" if idx == 0 else "else if"
+        lines.append(f"{cond} $swapvar == {idx}")
+        lines.append(f"\tvb0 = ResourcePos.{idx}")
+    lines.extend(["endif", ""])
+    for idx, rf in enumerate(resource_files or []):
+        lines.extend([f"[ResourcePos.{idx}]", f"filename = {rf}", ""])
+    return "\n".join(lines) + "\n"
+
+
+class ModMergerV2Tests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._project_tmp = tempfile.TemporaryDirectory()
+        self.project_root = Path(self._project_tmp.name)
+
+    def tearDown(self) -> None:
+        self._project_tmp.cleanup()
+
+    def test_check_ini_assets_intact_and_missing_with_gbk(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_bytes(root / "tex" / "body.dds")
+            ini = root / "mod.ini"
+            content = (
+                "; 中文注释\n"
+                "[ResourceBody]\n"
+                "filename = .\\tex\\body.dds ; inline comment\n"
+                "[ResourceMissing]\n"
+                "filename = tex\\missing.buf\n"
+            )
+            ini.write_bytes(content.encode("gbk"))
+
+            res = mod_merger.check_ini_assets(ini)
+            self.assertEqual(res.total_refs, 2)
+            self.assertEqual(res.missing_refs, 1)
+            self.assertFalse(res.intact)
+            self.assertEqual(res.missing_paths, ("tex\\missing.buf",))
+
+            _write_bytes(root / "tex" / "missing.buf")
+            res_ok = mod_merger.check_ini_assets(ini)
+            self.assertTrue(res_ok.intact)
+            self.assertEqual(res_ok.total_refs, 2)
+            self.assertEqual(res_ok.missing_refs, 0)
+
+    def test_extract_override_hashes_traces_local_commandlist_and_excludes_fx_hooks(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            inline_ini = _write_file(
+                root / "inline.ini",
+                "[TextureOverrideBody]\n"
+                "hash = AAAA1111\n"
+                "run = CommandListBody\n"
+                "\n"
+                "[CommandListBody]\n"
+                "run = CommandListSub\n"
+                "\n"
+                "[CommandListSub]\n"
+                "vb0 = ResourcePos.0\n",
+            )
+            fx_ini = _write_file(
+                root / "RONOFX.ini",
+                "[TextureOverrideFX]\n"
+                "hash = AAAA1111\n"
+                "handling = skip\n"
+                "Resource\\RabbitFX\\Glowmap = ref ResourceGlow\n"
+                "run = CommandList\\RabbitFX\\Run\n",
+            )
+            self.assertEqual(
+                mod_merger.extract_resource_override_hashes(inline_ini),
+                {"aaaa1111"},
+            )
+            self.assertEqual(
+                mod_merger.extract_resource_override_hashes(fx_ini),
+                set(),
+            )
+            self.assertEqual(
+                mod_merger.extract_all_override_hashes(fx_ini),
+                {"aaaa1111"},
+            )
+
+    def test_extract_custom_namespace_before_and_after_merged_mod_header(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            a = _write_file(
+                root / "a.ini",
+                "namespace = Navia\\Steampunk\n; Merged Mod: .\\a\\Navia.ini\n[Constants]\n",
+            )
+            b = _write_file(
+                root / "b.ini",
+                "; Merged Mod: .\\a\\Navia.ini\nnamespace = Navia\\Chrismas ; comment\n[Constants]\n",
+            )
+            c = _write_file(
+                root / "c.ini",
+                "[Constants]\nnamespace = ShouldIgnoreInsideSection\n",
+            )
+            self.assertEqual(mod_merger.extract_custom_namespace(a), "Navia\\Steampunk")
+            self.assertEqual(mod_merger.extract_custom_namespace(b), "Navia\\Chrismas")
+            self.assertIsNone(mod_merger.extract_custom_namespace(c))
+
+    def test_inspect_compressed_inline_pack_blocks_unpack_and_converges_children(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pack = root / "NaviaSteampunk"
+            _write_bytes(pack / "0_Def" / "body.buf")
+            _write_file(
+                pack / "0_Def" / "DISABLEDNavia.ini",
+                _outfit_ini("Navia", tex_file="body.buf"),
+            )
+            # Second child misses body.buf (deduped by --compress into 0_Def)
+            _write_file(
+                pack / "1_NoHat" / "DISABLEDNavia.ini",
+                _outfit_ini("Navia", tex_file="body.buf"),
+            )
+            _write_file(
+                pack / "merged.ini",
+                _inline_merged_ini(
+                    [".\\0_Def\\Navia.ini", ".\\1_NoHat\\Navia.ini"],
+                    resource_files=[".\\0_Def\\body.buf", ".\\0_Def\\body.buf"],
+                    namespace="Navia\\Steampunk",
+                    namespace_before_header=True,
+                ),
+            )
+            # Standalone compressed pack with 0 child INIs
+            pack2 = root / "StandaloneCompressed"
+            _write_bytes(pack2 / "body.buf")
+            _write_file(
+                pack2 / "merged.ini",
+                _inline_merged_ini(
+                    [".\\missing0\\Navia.ini", ".\\missing1\\Navia.ini"],
+                    resource_files=["body.buf", "body.buf"],
+                ),
+            )
+
+            insp = mod_merger.inspect_merge_directory(root, project_root=self.project_root)
+            self.assertEqual(insp.detected.kind, "clean")
+            by_name = {u.name: u for u in insp.units}
+            self.assertEqual(len(by_name), 2)
+
+            sp = by_name["NaviaSteampunk"]
+            self.assertEqual(sp.integrity, "compressed")
+            self.assertFalse(sp.can_unpack)
+            self.assertEqual(sp.custom_namespace, "Navia\\Steampunk")
+            self.assertTrue(sp.assets.intact)
+            self.assertEqual(len(sp.internal_children), 2)
+            self.assertIn("不可拆分", sp.unpack_warning)
+
+            sc = by_name["StandaloneCompressed"]
+            self.assertEqual(sc.integrity, "compressed")
+            self.assertFalse(sc.can_unpack)
+            self.assertEqual(len(sc.internal_children), 0)
+
+    def test_inspect_multi2d_pack_converges_unlisted_children_and_warns_on_unpack(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pack = root / "Bikini"
+            _write_bytes(pack / "FootA" / "foot.buf")
+            _write_bytes(pack / "BodyA" / "body.buf")
+            _write_file(
+                pack / "FootA" / "DISABLEDLuxiFoot.ini",
+                _outfit_ini("LucyFoot", body_hash="bbbb2222", tex_file="foot.buf"),
+            )
+            # Unlisted in `; Merged Mod:` but referenced by parent filename= and sharing hash
+            _write_file(
+                pack / "BodyA" / "DISABLEDLuxiBody.ini",
+                _outfit_ini("LucyBody", body_hash="aaaa1111", tex_file="body.buf"),
+            )
+            _write_file(
+                pack / "merged.ini",
+                _inline_merged_ini(
+                    [".\\FootA\\LuxiFoot.ini"],
+                    body_hash="aaaa1111",
+                    keys=[
+                        ("KeySwapBody", "VK_UP", "$swapbody"),
+                        ("KeySwapFoot", "VK_DOWN", "$swapfoot"),
+                    ],
+                    present_math=True,
+                    resource_files=[".\\FootA\\foot.buf", ".\\BodyA\\body.buf"],
+                    char_prefix="Lucy",
+                ),
+            )
+
+            insp = mod_merger.inspect_merge_directory(root, project_root=self.project_root)
+            self.assertEqual(len(insp.units), 1)
+            unit = insp.units[0]
+            self.assertEqual(unit.integrity, "multi2d")
+            self.assertTrue(unit.can_unpack)
+            self.assertEqual(unit.key_count, 2)
+            self.assertEqual(len(unit.internal_children), 2)
+            self.assertEqual(len(unit.addons), 0)
+            self.assertIn("2 组快捷键", unit.unpack_warning)
+            self.assertIn("[Present]", unit.unpack_warning)
+
+    def test_inspect_unpackable1d_and_expand_unpacked_units_preserves_slot_order_and_addons(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pack = root / "PackA"
+            for child in ("Var0", "Var1", "Var2"):
+                _write_bytes(pack / child / "pos.buf")
+                _write_file(
+                    pack / child / "DISABLEDCorin.ini",
+                    _outfit_ini("Corin", tex_file="pos.buf"),
+                )
+            _write_file(
+                pack / "merged.ini",
+                _inline_merged_ini(
+                    [".\\Var0\\Corin.ini", ".\\Var1\\Corin.ini", ".\\Var2\\Corin.ini"],
+                    resource_files=[".\\Var0\\pos.buf", ".\\Var1\\pos.buf", ".\\Var2\\pos.buf"],
+                    char_prefix="Corin",
+                ),
+            )
+            _write_file(
+                pack / "Weapon" / "Saw.ini",
+                _outfit_ini("Saw", body_hash="cccc3333"),
+            )
+            _write_file(
+                root / "OutfitB" / "Corin.ini",
+                _outfit_ini("Corin"),
+            )
+
+            insp = mod_merger.inspect_merge_directory(root, project_root=self.project_root)
+            by_name = {u.name: u for u in insp.units}
+            pack_u = by_name["PackA"]
+            self.assertEqual(pack_u.integrity, "unpackable1d")
+            self.assertTrue(pack_u.can_unpack)
+            self.assertEqual(pack_u.unpack_warning, "")
+            self.assertEqual(len(pack_u.internal_children), 3)
+            self.assertEqual(len(pack_u.addons), 1)
+            self.assertEqual(pack_u.addons[0].default_mode, "bundle")
+
+            exp = mod_merger.expand_unpacked_units(
+                insp, [pack_u.id], project_root=self.project_root
+            )
+            self.assertEqual(len(exp.unpacked_masters), 1)
+            self.assertEqual(exp.unpacked_masters[0], (pack / "merged.ini").resolve())
+            self.assertEqual(len(exp.suggested_slots), 4)  # 3 unpacked children + OutfitB
+            exp_by_name = {u.name: u for u in exp.units}
+            self.assertIn("Weapon", exp_by_name)
+            self.assertEqual(exp_by_name["Weapon"].kind, "companion")
+            self.assertEqual(exp_by_name["Weapon"].default_disposition, "standalone")
+
+    def test_inspect_addons_absorbed_and_shared_namespace_and_nested_merged_addon(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            # 1) Single-INI parent unit with absorbed disabled addons (by hash subset & by filename ref)
+            single = root / "OutfitSingle"
+            _write_bytes(single / "AbsRef" / "extra.dds")
+            _write_file(
+                single / "Navia.ini",
+                _outfit_ini("Navia", body_hash="aaaa1111", tex_file=".\\AbsRef\\extra.dds"),
+            )
+            _write_file(
+                single / "AbsHash" / "DISABLEDOld.ini",
+                _outfit_ini("NaviaOld", body_hash="aaaa1111"),
+            )
+            _write_file(
+                single / "AbsRef" / "DISABLEDRef.ini",
+                _outfit_ini("OtherRef", body_hash="99990000", tex_file="extra.dds"),
+            )
+
+            # 2) Inline-merged parent with nested compressed merged addon sharing namespace = Navia\Wedding
+            pack = root / "NaviaWedding"
+            _write_bytes(pack / "W0" / "body.buf")
+            _write_file(
+                pack / "W0" / "DISABLEDnavia.ini",
+                _outfit_ini("Navia", tex_file="body.buf"),
+            )
+            _write_file(
+                pack / "W1" / "DISABLEDnavia.ini",
+                _outfit_ini("Navia", tex_file="missing.buf"),
+            )
+            _write_file(
+                pack / "merged.ini",
+                _inline_merged_ini(
+                    [".\\W0\\navia.ini", ".\\W1\\navia.ini"],
+                    body_hash="aaaa1111",
+                    namespace="Navia\\Wedding",
+                    resource_files=[".\\W0\\body.buf", ".\\W0\\body.buf"],
+                ),
+            )
+            umb = pack / "NaviaUmbrellaMerge"
+            _write_bytes(umb / "U0" / "umb.buf")
+            _write_file(
+                umb / "U0" / "DISABLEDUmb.ini",
+                _outfit_ini("Umbrella", body_hash="dddd4444", tex_file="umb.buf"),
+            )
+            _write_file(
+                umb / "U1" / "DISABLEDUmb.ini",
+                _outfit_ini("Umbrella", body_hash="dddd4444", tex_file="missing_umb.buf"),
+            )
+            _write_file(
+                umb / "merged.ini",
+                _inline_merged_ini(
+                    [".\\U0\\Umb.ini", ".\\U1\\Umb.ini"],
+                    body_hash="dddd4444",
+                    namespace="Navia\\Wedding",
+                    resource_files=[".\\U0\\umb.buf", ".\\U0\\umb.buf"],
+                    char_prefix="Umbrella",
+                ),
+            )
+
+            insp = mod_merger.inspect_merge_directory(root, project_root=self.project_root)
+            by_name = {u.name: u for u in insp.units}
+            self.assertEqual(set(by_name.keys()), {"OutfitSingle", "NaviaWedding"})
+
+            s_addons = {a.name: a for a in by_name["OutfitSingle"].addons}
+            self.assertEqual(set(s_addons.keys()), {"AbsHash", "AbsRef"})
+            self.assertTrue(s_addons["AbsHash"].absorbed)
+            self.assertEqual(s_addons["AbsHash"].default_mode, "disable")
+            self.assertTrue(s_addons["AbsRef"].absorbed)
+            self.assertEqual(s_addons["AbsRef"].default_mode, "disable")
+
+            w_unit = by_name["NaviaWedding"]
+            self.assertEqual(w_unit.integrity, "compressed")
+            self.assertEqual(len(w_unit.addons), 1)
+            umb_addon = w_unit.addons[0]
+            self.assertEqual(umb_addon.name, "NaviaUmbrellaMerge")
+            self.assertFalse(umb_addon.absorbed)
+            self.assertTrue(umb_addon.is_merged_pack)
+            self.assertEqual(umb_addon.shared_namespace, "Navia\\Wedding")
+            self.assertEqual(len(umb_addon.internal_children), 2)
+            self.assertEqual(umb_addon.default_mode, "bundle")
+
+    def test_inspect_non_merger_custom_namespace_never_treated_as_sidecar(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bunny = root / "CitlaliBondageBunny"
+            _write_file(
+                bunny / "Citlali.ini",
+                _outfit_ini("Citlali", body_hash="aaaa1111", namespace="Snaccubus\\Citlali\\Bunny"),
+            )
+            _write_file(
+                bunny / "Menu.ini",
+                "namespace = Snaccubus\\Citlali\\Menu\n[Constants]\nglobal $menu = 0\n",
+            )
+            _write_file(
+                bunny / "presets" / "PresetNude.ini",
+                "namespace = Snaccubus\\Citlali\\PresetNude\n[Constants]\nglobal $p = 1\n",
+            )
+            _write_file(
+                root / "CitlaliAlt" / "Citlali.ini",
+                _outfit_ini("Citlali", body_hash="aaaa1111"),
+            )
+
+            insp = mod_merger.inspect_merge_directory(root, project_root=self.project_root)
+            self.assertEqual(insp.detected.kind, "clean")
+            self.assertEqual(insp.ignored_artifacts, ())
+            self.assertEqual(insp.suggested_config.character_name, "Citlali")
+            outfits = [u for u in insp.units if u.kind == "outfit"]
+            companions = [u for u in insp.units if u.kind == "companion"]
+            self.assertEqual(len(outfits), 2)
+            self.assertEqual(len(companions), 2)
+            self.assertTrue(all(c.default_disposition == "standalone" for c in companions))
+
+    def test_inspect_third_party_namespace_takeover_with_stale_foreign_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pack_a = root / " PackA"
+            pack_b = root / " PackB"
+            src_a = _write_file(
+                pack_a / "DISABLEDTraveler.ini",
+                _outfit_ini("Traveler", body_hash="1111aaaa"),
+            )
+            src_b = _write_file(
+                pack_b / "DISABLEDTraveler.ini",
+                _outfit_ini("Traveler", body_hash="1111aaaa"),
+            )
+            _write_file(
+                pack_a / "Traveler.namespace.ini",
+                render_namespace_ini(read_ini_file(src_a), "Traveler", 1),
+            )
+            _write_file(
+                pack_b / "Traveler.namespace.ini",
+                render_namespace_ini(read_ini_file(src_b), "Traveler", 0),
+            )
+            # Master carries stale foreign PC absolute paths in `; Merged Mod:`
+            fake_sources = (
+                _source(r"Z:\ForeignPC\OldMods\ PackB\Traveler.ini", read_ini_file(src_b).content),
+                _source(r"Z:\ForeignPC\OldMods\ PackA\Traveler.ini", read_ini_file(src_a).content),
+            )
+            _write_file(
+                root / "merged.ini",
+                render_master_ini(fake_sources, "Traveler", "VK_RIGHT", back_key="VK_LEFT"),
+            )
+
+            insp = mod_merger.inspect_merge_directory(root, project_root=self.project_root)
+            self.assertEqual(insp.detected.kind, "third_party_namespace")
+            self.assertEqual(insp.detected.character_name, "Traveler")
+            self.assertEqual(insp.detected.key, "VK_RIGHT")
+            self.assertEqual(insp.detected.back_key, "VK_LEFT")
+            self.assertEqual(insp.detected.slot_count, 2)
+            self.assertEqual(len(insp.detected.namespace_files), 2)
+            # Slot order follows actual namespace indices (0 = PackB, 1 = PackA)
+            self.assertEqual([s.label for s in insp.suggested_slots], [" PackB", " PackA"])
+
+    def test_inspect_hash_clustering_separates_outfits_from_disjoint_companions(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_file(root / "Skin1" / "char.ini", _outfit_ini("Char", body_hash="1111aaaa"))
+            _write_file(root / "Skin2" / "char.ini", _outfit_ini("Char", body_hash="1111aaaa"))
+            _write_file(root / "Icons" / "icons.ini", _outfit_ini("Icons", body_hash="2222bbbb"))
+            _write_file(
+                root / "OldWeapon" / "DISABLEDweap.ini",
+                _outfit_ini("Weap", body_hash="3333cccc"),
+            )
+            _write_file(
+                root / "FXHook" / "RONOFX.ini",
+                "[TextureOverrideFX]\nhash = 1111aaaa\nhandling = skip\nrun = CommandList\\RabbitFX\\Run\n",
+            )
+
+            insp = mod_merger.inspect_merge_directory(root, project_root=self.project_root)
+            by_name = {u.name: u for u in insp.units}
+            self.assertEqual(by_name["Skin1"].kind, "outfit")
+            self.assertEqual(by_name["Skin2"].kind, "outfit")
+            self.assertEqual(by_name["Icons"].kind, "companion")
+            self.assertEqual(by_name["Icons"].default_disposition, "standalone")
+            self.assertEqual(by_name["OldWeapon"].kind, "companion")
+            self.assertEqual(by_name["OldWeapon"].default_disposition, "disable")
+            self.assertEqual(by_name["FXHook"].kind, "companion")
+            self.assertEqual(by_name["FXHook"].default_disposition, "standalone")
+
+    def test_inspect_direct_single_pack_root_avoids_output_name_collision(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "NaviaWedding"
+            _write_bytes(root / "W0" / "pos.buf")
+            _write_file(root / "W0" / "DISABLEDnavia.ini", _outfit_ini("navia", tex_file="pos.buf"))
+            _write_file(root / "W1" / "DISABLEDnavia.ini", _outfit_ini("navia", tex_file="missing.buf"))
+            _write_file(
+                root / "merged.ini",
+                _inline_merged_ini(
+                    [".\\W0\\navia.ini", ".\\W1\\navia.ini"],
+                    namespace="Navia\\Wedding",
+                    resource_files=[".\\W0\\pos.buf", ".\\W0\\pos.buf"],
+                    char_prefix="navia",
+                ),
+            )
+            _write_file(root / "Icons" / "NaviaIcons.ini", _outfit_ini("Icons", body_hash="7777eeee"))
+
+            insp = mod_merger.inspect_merge_directory(root, project_root=self.project_root)
+            self.assertEqual(insp.detected.kind, "third_party_inline")
+            self.assertEqual(insp.suggested_config.character_name, "Navia")
+            self.assertEqual(insp.suggested_config.output_name, "master.ini")
+            by_name = {u.name: u for u in insp.units}
+            self.assertEqual(by_name["NaviaWedding"].kind, "outfit")
+            self.assertEqual(by_name["Icons"].kind, "companion")
+            self.assertEqual(by_name["Icons"].default_disposition, "standalone")
+
+            plan = mod_merger.MergePlanV2(
+                root=insp.root,
+                config=insp.suggested_config,
+                slots=insp.suggested_slots,
+                unit_dispositions=dict(insp.suggested_dispositions),
+                addon_modes=dict(insp.suggested_addon_modes),
+            )
+            prev = mod_merger.build_merge_preview(plan, inspection=insp, project_root=self.project_root)
+            self.assertTrue(prev.valid, prev.errors)
+
+    def test_render_namespace_v2_replaces_existing_namespace_in_place(self) -> None:
+        content = (
+            "; Merged Mod: a.ini\n"
+            "namespace = Navia\\Wedding\n"
+            "namespace = Duplicate\\ShouldDrop\n"
+            "[TextureOverrideNaviaHead]\n"
+            "hash = 12345678\n"
+            "match_first_index = 0\n"
+            "vb0 = ResourceHead\n"
+        )
+        rendered = mod_merger.render_namespace_ini_v2(
+            content,
+            "Navia",
+            7,
+            section_renames={"TextureOverrideNaviaHead": "TextureOverrideNaviaHead__addon1"},
+        )
+        self.assertEqual(rendered.lower().count("namespace ="), 1)
+        self.assertIn("namespace = Navia\\7\n", rendered)
+        self.assertNotIn("Navia\\Wedding", rendered)
+        self.assertNotIn("Duplicate\\ShouldDrop", rendered)
+        self.assertIn("[CommandListTextureOverrideNaviaHead__addon1]\n", rendered)
+        self.assertNotIn("hash = 12345678", rendered)
+        self.assertNotIn("match_first_index = 0", rendered)
+        self.assertIn("vb0 = ResourceHead\n", rendered)
+
+    def test_zero_duplication_multi_ini_slot_and_shared_namespace_compilation(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_file(root / "Base" / "body.ini", _outfit_ini("Navia", body_hash="aaaa1111"))
+            _write_file(root / "Cloak" / "cloak.ini", _outfit_ini("Cloak", body_hash="bbbb2222"))
+            _write_file(root / "Hat" / "hat.ini", _outfit_ini("Hat", body_hash="cccc3333"))
+
+            # Wedding unit + shared-namespace bundled addon with colliding section name
+            wed = root / "Wedding"
+            _write_file(
+                wed / "wedding.ini",
+                _outfit_ini(
+                    "Navia",
+                    body_hash="aaaa1111",
+                    namespace="Navia\\Wedding",
+                    extra_sections="[TextureOverrideShared]\nhash = dddd4444\nps-t0 = ResourceA\n",
+                ),
+            )
+            _write_file(
+                wed / "Umbrella" / "umbrella.ini",
+                _outfit_ini(
+                    "Umbrella",
+                    body_hash="eeee5555",
+                    namespace="Navia\\Wedding",
+                    extra_sections="[TextureOverrideShared]\nhash = dddd4444\nps-t0 = ResourceB\n",
+                ),
+            )
+
+            insp = mod_merger.inspect_merge_directory(root, project_root=self.project_root)
+            by_name = {u.name: u for u in insp.units}
+            plan = mod_merger.MergePlanV2(
+                root=root,
+                config=mod_merger.MergeConfigV2(
+                    output_name="merged.ini",
+                    character_name="Navia",
+                    key="VK_RIGHT",
+                    back_key="VK_LEFT",
+                ),
+                slots=(
+                    mod_merger.MergeSlotSpec("Base+Cloak", (by_name["Base"].id, by_name["Cloak"].id)),
+                    mod_merger.MergeSlotSpec("Base+Hat", (by_name["Base"].id, by_name["Hat"].id)),
+                    mod_merger.MergeSlotSpec("Wedding", (by_name["Wedding"].id,)),
+                ),
+                unit_dispositions={u.id: "switch" for u in insp.units},
+                addon_modes={a.id: "bundle" for u in insp.units for a in u.addons},
+            )
+            res = mod_merger.execute_merge_v2(plan, inspection=insp, project_root=self.project_root)
+
+            # Base compiled ONCE (5 participating files total: Base, Cloak, Hat, Wedding, Umbrella)
+            self.assertEqual(len(res.namespace_paths), 5)
+            master_text = res.master_path.read_text(encoding="utf-8")
+            # Base (ns=0) referenced in BOTH $swapvar == 0 and $swapvar == 1
+            self.assertIn("if $swapvar == 0\n\trun = CommandList\\Navia\\0\\TextureOverrideNaviaPosition", master_text)
+            self.assertIn("else if $swapvar == 1\n\trun = CommandList\\Navia\\0\\TextureOverrideNaviaPosition", master_text)
+            # Wedding (ns=3) & Umbrella share the EXACT SAME namespace = Navia\3
+            wed_ns = (wed / "Navia.namespace.ini").read_text(encoding="utf-8")
+            umb_ns = (wed / "Umbrella" / "Navia.namespace.ini").read_text(encoding="utf-8")
+            self.assertIn("namespace = Navia\\3", wed_ns)
+            self.assertIn("namespace = Navia\\3", umb_ns)
+            self.assertEqual(wed_ns.lower().count("namespace ="), 1)
+            self.assertEqual(umb_ns.lower().count("namespace ="), 1)
+            # Colliding [TextureOverrideShared] disambiguated in addon and both invoked in master
+            self.assertIn("[CommandListTextureOverrideShared__addon1]", umb_ns)
+            self.assertIn("run = CommandList\\Navia\\3\\TextureOverrideShared\n", master_text)
+            self.assertIn("run = CommandList\\Navia\\3\\TextureOverrideShared__addon1\n", master_text)
+
+    def test_build_merge_preview_validation_errors_and_counts(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_file(root / "A" / "a.ini", _outfit_ini("A", body_hash="1111aaaa"))
+            insp = mod_merger.inspect_merge_directory(root, project_root=self.project_root)
+
+            bad_plan = mod_merger.MergePlanV2(
+                root=root,
+                config=mod_merger.MergeConfigV2(
+                    output_name="bad.txt",
+                    character_name="",
+                    key="INVALID_KEY",
+                ),
+                slots=(mod_merger.MergeSlotSpec("Empty", ()),),
+                unit_dispositions={},
+                addon_modes={},
+            )
+            prev = mod_merger.build_merge_preview(
+                bad_plan, inspection=insp, project_root=self.project_root
+            )
+            self.assertFalse(prev.valid)
+            self.assertGreaterEqual(len(prev.errors), 3)
+            # Dry-run never writes any files
+            self.assertFalse((root / "merged.ini").exists())
+            self.assertTrue((root / "A" / "a.ini").exists())
+
+    def test_execute_merge_v2_three_dispositions_and_manifest_v2_round_trip(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_file(root / "OutfitA" / "body.ini", _outfit_ini("Hero", body_hash="1111aaaa"))
+            _write_file(root / "OutfitA" / "Hat" / "hat.ini", _outfit_ini("Hat", body_hash="2222bbbb"))
+            _write_file(root / "OutfitA" / "SkipAddon" / "skip.ini", _outfit_ini("Skip", body_hash="3333cccc"))
+            _write_file(root / "OutfitB" / "body.ini", _outfit_ini("Hero", body_hash="1111aaaa"))
+            _write_file(root / "Icons" / "icons.ini", _outfit_ini("Icons", body_hash="4444dddd"))
+
+            insp = mod_merger.inspect_merge_directory(root, project_root=self.project_root)
+            by_name = {u.name: u for u in insp.units}
+            addons = {a.name: a for a in by_name["OutfitA"].addons}
+
+            plan = mod_merger.MergePlanV2(
+                root=root,
+                config=mod_merger.MergeConfigV2(
+                    output_name="merged.ini",
+                    character_name="Hero",
+                    key="VK_RIGHT",
+                ),
+                slots=(mod_merger.MergeSlotSpec("OutfitA", (by_name["OutfitA"].id,)),),
+                unit_dispositions={
+                    by_name["OutfitA"].id: "switch",
+                    by_name["OutfitB"].id: "disable",
+                    by_name["Icons"].id: "standalone",
+                },
+                addon_modes={
+                    addons["Hat"].id: "bundle",
+                    addons["SkipAddon"].id: "disable",
+                },
+            )
+            res = mod_merger.execute_merge_v2(plan, inspection=insp, project_root=self.project_root)
+            manifest = mod_merger.load_merge_manifest_v2(root, project_root=self.project_root)
+            self.assertIsNotNone(manifest)
+            assert manifest is not None
+            self.assertEqual(res.manifest_path, manifest.file_path)
+            self.assertEqual(manifest.format_version, 2)
+            self.assertTrue((root / "OutfitA" / "DISABLEDbody.ini").is_file())
+            self.assertTrue((root / "OutfitA" / "Hat" / "DISABLEDhat.ini").is_file())
+            self.assertTrue((root / "OutfitA" / "SkipAddon" / "DISABLEDskip.ini").is_file())
+            self.assertTrue((root / "OutfitB" / "DISABLEDbody.ini").is_file())
+            # Standalone remains enabled and untouched
+            self.assertTrue((root / "Icons" / "icons.ini").is_file())
+            self.assertFalse((root / "Icons" / "Hero.namespace.ini").exists())
+
+            # Re-open via inspect_merge_directory restores exact v2 state
+            reinsp = mod_merger.inspect_merge_directory(root, project_root=self.project_root)
+            self.assertEqual(reinsp.detected.kind, "iswm_managed")
+            self.assertEqual(reinsp.detected.manifest_version, 2)
+            self.assertEqual(len(reinsp.suggested_slots), 1)
+            re_by_name = {u.name: u for u in reinsp.units}
+            self.assertEqual(reinsp.suggested_dispositions[re_by_name["OutfitA"].id], "switch")
+            self.assertEqual(reinsp.suggested_dispositions[re_by_name["OutfitB"].id], "disable")
+            self.assertEqual(reinsp.suggested_dispositions[re_by_name["Icons"].id], "standalone")
+            re_addons = {a.name: a for a in re_by_name["OutfitA"].addons}
+            self.assertEqual(reinsp.suggested_addon_modes[re_addons["Hat"].id], "bundle")
+            self.assertEqual(reinsp.suggested_addon_modes[re_addons["SkipAddon"].id], "disable")
+
+    def test_takeover_in_place_reapply_and_tamper_guard_and_atomic_rollback(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            p1 = _write_file(root / "One" / "DISABLEDchar.ini", _outfit_ini("Char", body_hash="1111aaaa"))
+            p2 = _write_file(root / "Two" / "DISABLEDchar.ini", _outfit_ini("Char", body_hash="1111aaaa"))
+            extra = _write_file(root / "Extra" / "DISABLEDextra.ini", _outfit_ini("Extra", body_hash="9999ffff"))
+            sc1 = _write_file(root / "One" / "Char.namespace.ini", render_namespace_ini(read_ini_file(p1), "Char", 0))
+            sc2 = _write_file(root / "Two" / "Char.namespace.ini", render_namespace_ini(read_ini_file(p2), "Char", 1))
+            old_master = _write_file(
+                root / "merged.ini",
+                render_master_ini((read_ini_file(p1), read_ini_file(p2)), "Char", "K"),
+            )
+
+            # 1) Take over third-party namespace merge
+            insp1 = mod_merger.inspect_merge_directory(root, project_root=self.project_root)
+            self.assertEqual(insp1.detected.kind, "third_party_namespace")
+            plan1 = mod_merger.MergePlanV2(
+                root=root,
+                config=insp1.suggested_config,
+                slots=insp1.suggested_slots,
+                unit_dispositions=dict(insp1.suggested_dispositions),
+                addon_modes={},
+                takeover_master=True,
+            )
+            res1 = mod_merger.execute_merge_v2(plan1, inspection=insp1, project_root=self.project_root)
+            snap_id = res1.takeover_snapshot_id
+            self.assertIsNotNone(snap_id)
+
+            # 2) In-place re-apply: drop One, keep only Two, rename output to master.ini, enable Extra as standalone
+            insp2 = mod_merger.inspect_merge_directory(root, project_root=self.project_root)
+            self.assertEqual(insp2.detected.kind, "iswm_managed")
+            self.assertTrue(insp2.detected.has_takeover_snapshot)
+            by2 = {u.name: u for u in insp2.units}
+            plan2 = mod_merger.MergePlanV2(
+                root=root,
+                config=mod_merger.MergeConfigV2(
+                    output_name="master.ini",
+                    character_name="Char",
+                    key="VK_F1",
+                ),
+                slots=(mod_merger.MergeSlotSpec("Two", (by2["Two"].id,)),),
+                unit_dispositions={
+                    by2["One"].id: "disable",
+                    by2["Two"].id: "switch",
+                    by2["Extra"].id: "standalone",
+                },
+                addon_modes={},
+            )
+            res2 = mod_merger.execute_merge_v2(plan2, inspection=insp2, project_root=self.project_root)
+            self.assertEqual(res2.takeover_snapshot_id, snap_id)  # initial snapshot preserved!
+            self.assertFalse(old_master.exists())
+            self.assertTrue((root / "master.ini").is_file())
+            self.assertFalse(sc1.exists())  # obsolete sidecar deleted
+            self.assertTrue(sc2.is_file())
+            self.assertTrue((root / "Extra" / "extra.ini").is_file())
+            self.assertFalse(extra.exists())
+            # Originally_disabled for Extra MUST remain True across re-applies
+            m2 = mod_merger.load_merge_manifest_v2(root, project_root=self.project_root)
+            self.assertIsNotNone(m2)
+            assert m2 is not None
+            extra_ms = next(s for s in m2.sources if s.source_path.name == "extra.ini")
+            self.assertTrue(extra_ms.originally_disabled)
+
+            # 3) Mid-flight failure during re-apply rolls back atomically
+            insp3 = mod_merger.inspect_merge_directory(root, project_root=self.project_root)
+            prev_master_bytes = (root / "master.ini").read_bytes()
+            prev_sc2_bytes = sc2.read_bytes()
+            with patch.object(
+                mod_merger,
+                "_save_merge_manifest_v2",
+                side_effect=MergeError("simulated crash"),
+            ):
+                with self.assertRaisesRegex(MergeError, "simulated crash"):
+                    mod_merger.execute_merge_v2(
+                        mod_merger.MergePlanV2(
+                            root=root,
+                            config=mod_merger.MergeConfigV2(
+                                output_name="merged.ini",
+                                character_name="Char",
+                                key="VK_F2",
+                            ),
+                            slots=insp3.suggested_slots,
+                            unit_dispositions=dict(insp3.suggested_dispositions),
+                            addon_modes={},
+                        ),
+                        inspection=insp3,
+                        project_root=self.project_root,
+                    )
+            self.assertEqual((root / "master.ini").read_bytes(), prev_master_bytes)
+            self.assertEqual(sc2.read_bytes(), prev_sc2_bytes)
+            self.assertFalse((root / "merged.ini").exists())
+
+            # 4) Tampering ISWM namespace blocks re-apply and restore
+            sc2.write_text("namespace = Char\\0\n; tampered by user\n", encoding="utf-8")
+            with self.assertRaisesRegex(MergeError, "已被外部修改"):
+                mod_merger.execute_merge_v2(
+                    mod_merger.MergePlanV2(
+                        root=root,
+                        config=insp3.suggested_config,
+                        slots=insp3.suggested_slots,
+                        unit_dispositions=dict(insp3.suggested_dispositions),
+                        addon_modes={},
+                    ),
+                    inspection=insp3,
+                    project_root=self.project_root,
+                )
+            with self.assertRaisesRegex(MergeError, "已被外部修改"):
+                mod_merger.rollback_takeover_snapshot(root, project_root=self.project_root)
+
+    def test_rollback_takeover_snapshot_restores_exact_pre_takeover_state(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            p1 = _write_file(root / "One" / "DISABLEDchar.ini", _outfit_ini("Char", body_hash="1111aaaa"))
+            p2 = _write_file(root / "Two" / "DISABLEDchar.ini", _outfit_ini("Char", body_hash="1111aaaa"))
+            p3 = _write_file(root / "Three" / "char.ini", _outfit_ini("Char", body_hash="1111aaaa"))
+            extra = _write_file(root / "Extra" / "DISABLEDextra.ini", _outfit_ini("Extra", body_hash="8888eeee"))
+
+            sc1_text = render_namespace_ini(read_ini_file(p1), "Char", 0) + "; orig sidecar 1\n"
+            sc2_text = render_namespace_ini(read_ini_file(p2), "Char", 1) + "; orig sidecar 2\n"
+            master_text = render_master_ini((read_ini_file(p1), read_ini_file(p2)), "Char", "VK_RIGHT")
+            sc1 = _write_file(root / "One" / "Char.namespace.ini", sc1_text)
+            sc2 = _write_file(root / "Two" / "Char.namespace.ini", sc2_text)
+            old_master = _write_file(root / "merged.ini", master_text)
+            orig_master_bytes = old_master.read_bytes()
+            orig_sc1_bytes = sc1.read_bytes()
+            orig_sc2_bytes = sc2.read_bytes()
+
+            insp = mod_merger.inspect_merge_directory(root, project_root=self.project_root)
+            by = {u.name: u for u in insp.units}
+            plan = mod_merger.MergePlanV2(
+                root=root,
+                config=mod_merger.MergeConfigV2(output_name="master.ini", character_name="Char", key="VK_F9"),
+                slots=(
+                    mod_merger.MergeSlotSpec("One", (by["One"].id,)),
+                    mod_merger.MergeSlotSpec("Three", (by["Three"].id,)),
+                ),
+                unit_dispositions={
+                    by["One"].id: "switch",
+                    by["Two"].id: "disable",
+                    by["Three"].id: "switch",
+                    by["Extra"].id: "standalone",
+                },
+                addon_modes={},
+                takeover_master=True,
+            )
+            mod_merger.execute_merge_v2(plan, inspection=insp, project_root=self.project_root)
+
+            # Now rollback takeover snapshot
+            rb = mod_merger.rollback_takeover_snapshot(root, project_root=self.project_root)
+            self.assertEqual(rb.mode, "rollback_takeover")
+            self.assertFalse((root / "master.ini").exists())
+            self.assertFalse((root / "Three" / "Char.namespace.ini").exists())
+            # Archived third-party master & both sidecars restored byte-for-byte
+            self.assertEqual(old_master.read_bytes(), orig_master_bytes)
+            self.assertEqual(sc1.read_bytes(), orig_sc1_bytes)
+            self.assertEqual(sc2.read_bytes(), orig_sc2_bytes)
+            # Exact originally_disabled states restored
+            self.assertTrue(p1.is_file())
+            self.assertTrue(p2.is_file())
+            self.assertTrue(p3.is_file())  # originally enabled -> re-enabled
+            self.assertFalse((root / "Three" / "DISABLEDchar.ini").exists())
+            self.assertTrue(extra.is_file())  # originally disabled -> disabled again!
+            self.assertFalse((root / "Extra" / "extra.ini").exists())
+            self.assertIsNone(mod_merger.load_merge_manifest_v2(root, project_root=self.project_root))
+
+    def test_split_and_enable_all_preserves_originally_disabled_exclusions_and_compressed_children(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            # OutfitA: compressed pack with broken disabled child + originally-disabled absorbed addon
+            pack_a = root / "OutfitA"
+            _write_bytes(pack_a / "C0" / "pos.buf")
+            child0 = _write_file(pack_a / "C0" / "DISABLEDchar.ini", _outfit_ini("Char", tex_file="pos.buf"))
+            child1 = _write_file(pack_a / "C1" / "DISABLEDchar.ini", _outfit_ini("Char", tex_file="missing.buf"))
+            merged_a = _write_file(
+                pack_a / "merged.ini",
+                _inline_merged_ini(
+                    [".\\C0\\char.ini", ".\\C1\\char.ini"],
+                    resource_files=[".\\C0\\pos.buf", ".\\C0\\pos.buf"],
+                    char_prefix="Char",
+                ),
+            )
+            abs_addon = _write_file(
+                pack_a / "Abs" / "DISABLEDabs.ini",
+                _outfit_ini("CharAbs", body_hash="aaaa1111"),
+            )
+            # OutfitB: enabled single INI
+            body_b = _write_file(root / "OutfitB" / "body.ini", _outfit_ini("Char", body_hash="aaaa1111"))
+            # UnusedC: originally disabled companion
+            unused_c = _write_file(root / "UnusedC" / "DISABLEDunused.ini", _outfit_ini("Unused", body_hash="7777eeee"))
+            # ManualExcludedD: originally enabled outfit explicitly set to disable by user
+            excluded_d = _write_file(root / "ManualExcludedD" / "body.ini", _outfit_ini("Char", body_hash="aaaa1111"))
+
+            insp = mod_merger.inspect_merge_directory(root, project_root=self.project_root)
+            by = {u.name: u for u in insp.units}
+            plan = mod_merger.MergePlanV2(
+                root=root,
+                config=mod_merger.MergeConfigV2(output_name="merged.ini", character_name="Char", key="VK_RIGHT"),
+                slots=(
+                    mod_merger.MergeSlotSpec("OutfitA", (by["OutfitA"].id,)),
+                    mod_merger.MergeSlotSpec("OutfitB", (by["OutfitB"].id,)),
+                ),
+                unit_dispositions={
+                    by["OutfitA"].id: "switch",
+                    by["OutfitB"].id: "switch",
+                    by["UnusedC"].id: "disable",
+                    by["ManualExcludedD"].id: "disable",
+                },
+                addon_modes={a.id: a.default_mode for u in insp.units for a in u.addons},
+            )
+            mod_merger.execute_merge_v2(plan, inspection=insp, project_root=self.project_root)
+
+            sp = mod_merger.split_and_enable_all(root, project_root=self.project_root)
+            self.assertEqual(sp.mode, "split_enable_all")
+            self.assertFalse((root / "merged.ini").exists())
+            self.assertFalse((pack_a / "Char.namespace.ini").exists())
+            self.assertFalse((root / "OutfitB" / "Char.namespace.ini").exists())
+            # Originally enabled sources (including ManualExcludedD) are re-enabled
+            self.assertTrue(merged_a.is_file())
+            self.assertTrue(body_b.is_file())
+            self.assertTrue(excluded_d.is_file())
+            # Originally disabled exclusions, absorbed addons, and compressed children STAY DISABLED!
+            self.assertTrue(unused_c.is_file())
+            self.assertFalse((root / "UnusedC" / "unused.ini").exists())
+            self.assertTrue(abs_addon.is_file())
+            self.assertFalse((pack_a / "Abs" / "abs.ini").exists())
+            self.assertTrue(child0.is_file())
+            self.assertTrue(child1.is_file())
+            self.assertIsNone(mod_merger.load_merge_manifest_v2(root, project_root=self.project_root))
+
+    def test_unpack_execute_reopen_and_rollback_round_trip(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pack = root / "PackA"
+            _write_bytes(pack / "V0" / "pos.buf")
+            _write_bytes(pack / "V1" / "pos.buf")
+            c0 = _write_file(pack / "V0" / "DISABLEDchar.ini", _outfit_ini("Char", tex_file="pos.buf"))
+            c1 = _write_file(pack / "V1" / "DISABLEDchar.ini", _outfit_ini("Char", tex_file="pos.buf"))
+            pack_master = _write_file(
+                pack / "merged.ini",
+                _inline_merged_ini(
+                    [".\\V0\\char.ini", ".\\V1\\char.ini"],
+                    resource_files=[".\\V0\\pos.buf", ".\\V1\\pos.buf"],
+                    char_prefix="Char",
+                ),
+            )
+            orig_pack_master = pack_master.read_bytes()
+            outfit_b = _write_file(root / "OutfitB" / "char.ini", _outfit_ini("Char"))
+
+            insp = mod_merger.inspect_merge_directory(root, project_root=self.project_root)
+            pack_u = next(u for u in insp.units if u.name == "PackA")
+            exp = mod_merger.expand_unpacked_units(insp, [pack_u.id], project_root=self.project_root)
+
+            plan = mod_merger.MergePlanV2(
+                root=root,
+                config=exp.suggested_config,
+                slots=exp.suggested_slots,
+                unit_dispositions=dict(exp.suggested_dispositions),
+                addon_modes=dict(exp.suggested_addon_modes),
+                unpacked_unit_ids=exp.unpacked_unit_ids,
+            )
+            res = mod_merger.execute_merge_v2(plan, inspection=exp, project_root=self.project_root)
+            self.assertIsNotNone(res.takeover_snapshot_id)
+            self.assertFalse(pack_master.exists())  # archived & removed so it won't conflict
+            self.assertEqual(len(res.namespace_paths), 3)
+
+            # Re-open shows 3 active slots + takeover snapshot available
+            reinsp = mod_merger.inspect_merge_directory(root, project_root=self.project_root)
+            self.assertEqual(reinsp.detected.kind, "iswm_managed")
+            self.assertTrue(reinsp.detected.has_takeover_snapshot)
+            self.assertEqual(len(reinsp.suggested_slots), 3)
+
+            # Rollback restores PackA/merged.ini verbatim and keeps V0/V1 disabled while re-enabling OutfitB
+            mod_merger.rollback_takeover_snapshot(root, project_root=self.project_root)
+            self.assertEqual(pack_master.read_bytes(), orig_pack_master)
+            self.assertTrue(c0.is_file())
+            self.assertTrue(c1.is_file())
+            self.assertTrue(outfit_b.is_file())
+            self.assertFalse((root / "merged.ini").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

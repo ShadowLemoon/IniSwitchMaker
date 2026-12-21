@@ -1,14 +1,17 @@
 """基于 D:\\Game\\3DmMod 真实模组的端到端测试（严格只读：所有夹具均复制到临时目录）。"""
 from __future__ import annotations
 
+import re
 import shutil
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QApplication
+from qfluentwidgets import PushButton
 
 from app.core import config as app_config
 from app.core import mod_merger, project, rollback
@@ -16,9 +19,8 @@ from app.core.game_template import GameKind, detect_game
 from app.core.ini_parser import parse_ini
 from app.core.ini_writer import render_full_ini
 from app.core.mod_merger import (
-    enable_disabled_ini,
-    execute_merge,
-    load_merge_manifest,
+    inspect_merge_directory,
+    load_merge_manifest_v2,
 )
 from app.core.preview import render_effective_summary
 from app.core.rollback import list_rollback_points, restore_rollback_point
@@ -46,6 +48,10 @@ ELLEN_NUDE_INI = MODS_ROOT / r"ZZMI\Mods\E艾莲\EllenNude\Ellen.ini"
 AEON_AHA_INI = MODS_ROOT / r"SRMI\Mods\角色\星神☆阿哈\Aeon☆Aha.ini"
 YELAN_QIPAO_DIR = MODS_ROOT / r"GIMI\Mods\Character\Yelan\Origin\YelanQipao"
 LUCY_PACK_DIR = MODS_ROOT / r"ZZMI\Mods\L露西\原皮"
+CORIN_PACK_DIR = MODS_ROOT / r"ZZMI\Mods\C可琳"
+LUMINE_PACK_DIR = MODS_ROOT / r"GIMI\Mods\Character\Lumine\Lumine"
+NAVIA_STEAMPUNK_DIR = MODS_ROOT / r"GIMI\Mods\Character\Navia\# NaviaSteampunk"
+NAVIA_WEDDING_DIR = MODS_ROOT / r"GIMI\Mods\Character\Navia\# NaviaWedding"
 ELLEN_JOE_BODY_INI = MODS_ROOT / r"ZZMI\Mods\E艾莲\# 拘束服\body\Ellen Joe-body.ini"
 RAIDEN_INI = MODS_ROOT / r"GIMI\Mods\Character\Raiden\# RaidenGodSlayer\RaidenShogun.ini"
 GBK_CONFIG_INI = MODS_ROOT / r"ZZMI\Mods\Miyabi\DISABLED_Ayaka\绫华_头发\Config.ini"
@@ -54,18 +60,33 @@ LF_MERGED_INI = MODS_ROOT / r"GIMI\Mods\Character\Nahida\NahidaUndressed\merged.
 _APP = QApplication.instance() or QApplication([])
 
 
-def _flush_qt() -> None:
-    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-    QApplication.processEvents()
+def _flush_qt(rounds: int = 3) -> None:
+    for _ in range(rounds):
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        QApplication.processEvents()
 
 
-def _copy_ini_tree(src_dir: Path, dst_dir: Path) -> None:
-    """只复制目录树与全部 .ini 文件（避免复制数百 MB 的 .buf/.dds 二进制资产）。"""
-    for ini in src_dir.rglob("*.ini"):
-        rel = ini.relative_to(src_dir)
-        target = dst_dir / rel
+def _wait_task(page: MergePage, timeout: float = 15.0) -> None:
+    deadline = time.monotonic() + timeout
+    while page._thread is not None and time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    page.wait_for_task()
+    _flush_qt()
+
+
+def _copy_pack_with_stub_assets(src_dir: Path, dst_dir: Path) -> None:
+    """复制全部真实 .ini 文件，并对真实存在的非 .ini 资产创建轻量占位文件以精确复现磁盘存在性。"""
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    for item in src_dir.rglob("*"):
+        if not item.is_file():
+            continue
+        target = dst_dir / item.relative_to(src_dir)
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ini, target)
+        if item.suffix.casefold() == ".ini":
+            shutil.copy2(item, target)
+        else:
+            target.write_bytes(b"")
 
 
 def _copy_ini_and_images(src_dir: Path, dst_dir: Path, ini_name: str) -> Path:
@@ -104,6 +125,8 @@ class RealModsE2ETests(unittest.TestCase):
     def tearDown(self) -> None:
         for w in reversed(self._widgets):
             try:
+                if hasattr(w, "wait_for_task"):
+                    w.wait_for_task()
                 w.close()
                 w.deleteLater()
             except RuntimeError:
@@ -502,119 +525,335 @@ class RealModsE2ETests(unittest.TestCase):
         self.assertNotIn("; ISWM BEGIN TEXTURE", restored_text)
 
     # ------------------------------------------------------------------
-    # E2E-3: 真实嵌套目录包模组合并树 + 子树忽略 + 合并与受管恢复
+    # E2E-3A: ZZMI\Mods\L露西\原皮 — 第三方 Namespace 一键接管 -> 原地重应用 -> 字节级快照回滚
     # ------------------------------------------------------------------
-    def test_e2e_3_real_mod_merger_tree_subtree_ignore_and_managed_restore(self) -> None:
-        if not YELAN_QIPAO_DIR.exists() or not LUCY_PACK_DIR.exists():
-            self.skipTest("YelanQipao or Lucy pack missing")
+    def test_e2e_3a_real_lucy_takeover_reapply_and_byte_exact_rollback(self) -> None:
+        if not LUCY_PACK_DIR.exists():
+            self.skipTest("Lucy pack missing")
 
-        # A. 深度 2 真实包（ZZMI\Mods\L露西\原皮）：验证排除生成物 + 三态目录复选框
-        lucy_copy = self.tmp_root / "lucy_pack"
-        _copy_ini_tree(LUCY_PACK_DIR, lucy_copy)
-        page_lucy = self._track(MergePage())
-        page_lucy.set_directory(lucy_copy)
-        _flush_qt()
-
-        lucy_leaf_names = [
-            p.name for item in page_lucy._leaf_items() if (p := page_lucy._item_path(item)) is not None
-        ]
-        self.assertFalse(any(n.lower().endswith(".namespace.ini") for n in lucy_leaf_names))
-        self.assertTrue(any("disabled" in n.lower() for n in lucy_leaf_names))
-
-        # 找到 Bikini 目录节点，取消其下第 1 个子目录，验证 Bikini 变为半选态 (PartiallyChecked)
-        bikini_dir = None
-        for idx in range(page_lucy.file_tree.topLevelItemCount()):
-            top = page_lucy.file_tree.topLevelItem(idx)
-            if top is not None and top.text(0).startswith("Bikini "):
-                bikini_dir = top
-                break
-        self.assertIsNotNone(bikini_dir)
-        assert bikini_dir is not None
-        first_sub = next(
-            bikini_dir.child(i)
-            for i in range(bikini_dir.childCount())
-            if page_lucy._item_path(bikini_dir.child(i)) is None
-        )
-        first_sub.setCheckState(0, Qt.CheckState.Unchecked)
-        _flush_qt()
-        self.assertEqual(bikini_dir.checkState(0), Qt.CheckState.PartiallyChecked)
-
-        # B. 真实夜兰旗袍包（YelanQipao）：子树忽略 + 启用源 INI 合并 + 信号 + 受管恢复
-        yelan_copy = self.tmp_root / "yelan_qipao"
-        _copy_ini_tree(YELAN_QIPAO_DIR, yelan_copy)
-        # 将 1.Cloak 与 2.LessCloak 中的源 INI 改为启用状态，以覆盖“禁用源 INI + 受管恢复”完整闭环
-        for sub in ("1.Cloak", "2.LessCloak"):
-            dis = yelan_copy / sub / "DISABLEDYelan.ini"
-            dis.rename(yelan_copy / sub / "Yelan.ini")
-        expected_before = sorted(str(p.relative_to(yelan_copy)) for p in yelan_copy.rglob("*.ini"))
+        lucy_copy = self.tmp_root / "lucy_origin"
+        _copy_pack_with_stub_assets(LUCY_PACK_DIR, lucy_copy)
+        orig_master = (lucy_copy / "merged.ini").read_bytes()
+        orig_bikini_ns = (lucy_copy / "Bikini" / "Lucy.namespace.ini").read_bytes()
+        orig_nude_ns = (lucy_copy / "Nude" / "Lucy.namespace.ini").read_bytes()
 
         page = self._track(MergePage())
-        page.set_directory(yelan_copy)
-        _flush_qt()
-        self.assertEqual(len(page._leaf_items()), 7)
-
-        # 取消根部旧 DISABLEDmerged.ini 与 4.HairCloak 子树目录
-        root_merged_item = page.item_for_path((yelan_copy / "DISABLEDmerged.ini").resolve())
-        self.assertIsNotNone(root_merged_item)
-        assert root_merged_item is not None
-        root_merged_item.setCheckState(0, Qt.CheckState.Unchecked)
-
-        hair_cloak_dir = next(
-            page.file_tree.topLevelItem(i)
-            for i in range(page.file_tree.topLevelItemCount())
-            if page.file_tree.topLevelItem(i).text(0).startswith("4.HairCloak ")
-        )
-        hair_cloak_dir.setCheckState(0, Qt.CheckState.Unchecked)
+        page.show()
+        page.set_directory(lucy_copy)
         _flush_qt()
 
-        selected = page.selected_files()
-        self.assertEqual(len(selected), 5)
-        self.assertTrue(all("4.HairCloak" not in str(p) for p in selected))
+        insp = page.inspection()
+        self.assertIsNotNone(insp)
+        assert insp is not None
+        self.assertEqual(insp.detected.kind, "third_party_namespace")
+        self.assertEqual(insp.detected.character_name, "Lucy")
+        self.assertEqual(len(page.current_slots()), 2)
 
-        # 检查 [#0]..[#4] 徽章与 [已禁用] 徽章
-        checked_leaf_texts = [
-            item.text(0)
-            for item in page._leaf_items()
-            if item.checkState(0) == Qt.CheckState.Checked
-        ]
-        self.assertTrue(checked_leaf_texts[0].startswith("[#0] Yelan.ini"))
-        self.assertTrue(checked_leaf_texts[2].startswith("[#2] DISABLEDYelan.ini"))
-        self.assertIn("[已禁用]", checked_leaf_texts[2])
+        by_name = {u.name: u for u in insp.units}
+        self.assertIn("Bikini", by_name)
+        self.assertIn("Nude", by_name)
+        self.assertEqual(by_name["Bikini"].integrity, "multi2d")
+        self.assertEqual(len(by_name["Bikini"].internal_children), 6)
 
-        # 执行完整合并并校验输出、禁用重命名、清单与打开编辑器信号
-        page.edit_output.setText("merged_yelan_e2e.ini")
-        page.edit_character.setText("Yelan")
-        page.edit_key.setText("VK_RIGHT")
-        req = page.build_request()
-        report = execute_merge(req)
+        # 接管前：琥珀色「已有合并」横幅与「一键接管」按钮可见
+        self.assertFalse(page.status_banner.isHidden())
+        self.assertEqual(page.lbl_status_badge.text(), "已有合并")
+        self.assertFalse(page.btn_takeover.isHidden())
+        self.assertEqual(page.edit_character.text(), "Lucy")
 
-        self.assertTrue(report.master_path.exists())
-        self.assertEqual(len(report.namespace_paths), 5)
-        self.assertTrue(all(p.exists() for p in report.namespace_paths))
-        self.assertTrue((yelan_copy / "1.Cloak" / "DISABLEDYelan.ini").exists())
-        self.assertFalse((yelan_copy / "1.Cloak" / "Yelan.ini").exists())
-        manifest = load_merge_manifest(yelan_copy)
+        # 1. 点击「一键接管」进入接管就绪态，再应用合并
+        with patch("app.ui.merge_page.InfoBar.success"):
+            page.btn_takeover.click()
+        _flush_qt()
+        self.assertEqual(page.lbl_status_badge.text(), "接管就绪")
+
+        with (
+            patch("app.ui.merge_page.MessageBox") as mb,
+            patch("app.ui.merge_page.InfoBar.success") as toast_ok,
+        ):
+            mb.return_value.exec.return_value = True
+            page._on_apply_merge()
+            _wait_task(page)
+
+        toast_ok.assert_called_once()
+        manifest = load_merge_manifest_v2(lucy_copy)
         self.assertIsNotNone(manifest)
+        assert manifest is not None
+        self.assertIsNotNone(manifest.takeover_snapshot_id)
+        self.assertEqual(page.lbl_status_badge.text(), "已托管")
+        self.assertFalse(page.btn_rollback_banner.isHidden())
+        self.assertFalse(page.post_merge_bar.isHidden())
 
-        # 验证 MergePage 的 open_in_editor_requested 信号
+        # 校验 open_in_editor_requested 信号
         emitted: list[str] = []
         page.open_in_editor_requested.connect(emitted.append)
-        page._last_master_path = report.master_path
-        page._on_open_master_in_editor()
-        self.assertEqual(emitted, [str(report.master_path)])
+        page.btn_open_in_editor.click()
+        self.assertEqual(emitted, [str((lucy_copy / "merged.ini").resolve())])
 
-        # 受管恢复：.namespace.ini 全部删除，所有参与合并的源 INI 恢复为启用状态，活动清单移除
-        enable_report = enable_disabled_ini(yelan_copy)
-        self.assertTrue(enable_report.managed)
-        self.assertEqual(len(enable_report.deleted_namespace_paths), 5)
-        self.assertIsNone(load_merge_manifest(yelan_copy))
-        self.assertTrue(all(not p.exists() for p in report.namespace_paths))
-        self.assertTrue((yelan_copy / "1.Cloak" / "Yelan.ini").exists())
-        self.assertTrue((yelan_copy / "2.LessCloak" / "Yelan.ini").exists())
-        self.assertFalse((yelan_copy / "1.Cloak" / "DISABLEDYelan.ini").exists())
-        # 未参与合并的 4.HairCloak 与根 DISABLEDmerged.ini 保持原禁用状态不动
-        self.assertTrue((yelan_copy / "4.HairCloak" / "DISABLEDYelan.ini").exists())
-        self.assertTrue((yelan_copy / "DISABLEDmerged.ini").exists())
+        # Bikini 与 Nude 均已包装为合法 namespace 侧车
+        bikini_ns_files = list((lucy_copy / "Bikini").glob("*.namespace.ini"))
+        nude_ns_files = list((lucy_copy / "Nude").glob("*.namespace.ini"))
+        self.assertEqual(len(bikini_ns_files), 1)
+        self.assertEqual(len(nude_ns_files), 1)
+
+        # 2. 原地增量重应用：调换 档 0 <-> 档 1 顺序并改键（无需先手动拆分）
+        first_slot_before = page.current_slots()[0].label
+        second_slot_before = page.current_slots()[1].label
+        page.move_slot(1, -1)
+        page.edit_key.setText("VK_F6")
+        _flush_qt()
+        self.assertEqual(page.current_slots()[0].label, second_slot_before)
+        self.assertEqual(page.current_slots()[1].label, first_slot_before)
+
+        with (
+            patch("app.ui.merge_page.MessageBox") as mb,
+            patch("app.ui.merge_page.InfoBar.success"),
+        ):
+            mb.return_value.exec.return_value = True
+            page._on_apply_merge()
+            _wait_task(page)
+
+        manifest2 = load_merge_manifest_v2(lucy_copy)
+        self.assertIsNotNone(manifest2)
+        assert manifest2 is not None
+        self.assertEqual(manifest2.config.key, "VK_F6")
+        self.assertEqual(manifest2.takeover_snapshot_id, manifest.takeover_snapshot_id)
+        master_text = (lucy_copy / "merged.ini").read_text(encoding="utf-8")
+        self.assertIn("key = VK_F6", master_text)
+        # 调换后 Nude 应在 $swapvar == 0，Bikini 应在 $swapvar == 1
+        nude_ns_text = list((lucy_copy / "Nude").glob("*.namespace.ini"))[0].read_text(encoding="utf-8")
+        bikini_ns_text = list((lucy_copy / "Bikini").glob("*.namespace.ini"))[0].read_text(encoding="utf-8")
+        self.assertTrue(nude_ns_text.lstrip().startswith("namespace = Lucy\\0"))
+        self.assertTrue(bikini_ns_text.lstrip().startswith("namespace = Lucy\\1"))
+
+        # 3. 回滚接管快照：原第三方 merged.ini 与两份原 Lucy.namespace.ini 字节级精确还原
+        with (
+            patch("app.ui.merge_page.MessageBox") as mb,
+            patch("app.ui.merge_page.InfoBar.success") as toast_rb,
+        ):
+            mb.return_value.exec.return_value = True
+            page.btn_rollback_banner.click()
+            _wait_task(page)
+
+        toast_rb.assert_called_once()
+        self.assertIsNone(load_merge_manifest_v2(lucy_copy))
+        self.assertEqual((lucy_copy / "merged.ini").read_bytes(), orig_master)
+        self.assertEqual((lucy_copy / "Bikini" / "Lucy.namespace.ini").read_bytes(), orig_bikini_ns)
+        self.assertEqual((lucy_copy / "Nude" / "Lucy.namespace.ini").read_bytes(), orig_nude_ns)
+
+    # ------------------------------------------------------------------
+    # E2E-3B: GIMI\Mods\Character\Navia (# NaviaSteampunk + # NaviaWedding)
+    # 压缩锁定 + 子目录附件随档/常驻 + 共享 namespace 同目标编译 + 拆分恢复不误启用残缺子项
+    # ------------------------------------------------------------------
+    def test_e2e_3b_real_navia_compressed_addons_shared_namespace_and_split(self) -> None:
+        if not NAVIA_STEAMPUNK_DIR.exists() or not NAVIA_WEDDING_DIR.exists():
+            self.skipTest("NaviaSteampunk or NaviaWedding pack missing")
+
+        navia_root = self.tmp_root / "Navia"
+        _copy_pack_with_stub_assets(NAVIA_STEAMPUNK_DIR, navia_root / "# NaviaSteampunk")
+        _copy_pack_with_stub_assets(NAVIA_WEDDING_DIR, navia_root / "# NaviaWedding")
+
+        page = self._track(MergePage())
+        page.show()
+        page.set_directory(navia_root)
+        _flush_qt()
+
+        insp = page.inspection()
+        self.assertIsNotNone(insp)
+        assert insp is not None
+        by_name = {u.name: u for u in insp.units}
+        steampunk = by_name["# NaviaSteampunk"]
+        wedding = by_name["# NaviaWedding"]
+
+        # 两者均为压缩合并包且锁定不可拆包
+        self.assertEqual(steampunk.integrity, "compressed")
+        self.assertFalse(steampunk.can_unpack)
+        self.assertEqual(steampunk.assets.total_refs, 66)
+        self.assertEqual(steampunk.assets.missing_refs, 0)
+        self.assertEqual(sum(1 for c in steampunk.internal_children if not c.is_intact), 4)
+
+        self.assertEqual(wedding.integrity, "compressed")
+        self.assertFalse(wedding.can_unpack)
+        self.assertEqual(wedding.assets.total_refs, 60)
+        self.assertEqual(wedding.assets.missing_refs, 0)
+        self.assertEqual(sum(1 for c in wedding.internal_children if not c.is_intact), 4)
+
+        # Steampunk 3 个真实子目录附件默认随档；Wedding 伞子包识别共享 namespace = Navia\Wedding
+        sp_addons = {a.name: a for a in steampunk.addons}
+        self.assertEqual(set(sp_addons.keys()), {"Icons", "Umbrella", "UOMMS"})
+        for addon in sp_addons.values():
+            self.assertEqual(page.addon_modes()[addon.id], "bundle")
+
+        wed_addons = {a.name: a for a in wedding.addons}
+        self.assertIn("NaviaUmbrellaMerge", wed_addons)
+        self.assertEqual(wed_addons["NaviaUmbrellaMerge"].shared_namespace, "Navia\\Wedding")
+        self.assertEqual(page.addon_modes()[wed_addons["NaviaUmbrellaMerge"].id], "bundle")
+
+        # 将 Steampunk 的 Icons 切换为「独立常驻 (standalone)」
+        icons_addon = sp_addons["Icons"]
+        page._addon_controls[icons_addon.id].button("standalone").click()
+        _flush_qt()
+        self.assertEqual(page.addon_modes()[icons_addon.id], "standalone")
+
+        page.edit_character.setText("Navia")
+        _flush_qt()
+
+        with (
+            patch("app.ui.merge_page.MessageBox") as mb,
+            patch("app.ui.merge_page.InfoBar.success") as toast_ok,
+        ):
+            mb.return_value.exec.return_value = True
+            page._on_apply_merge()
+            _wait_task(page)
+
+        toast_ok.assert_called_once()
+        master_path = navia_root / "merged.ini"
+        self.assertTrue(master_path.is_file())
+        master_text = master_path.read_text(encoding="utf-8")
+
+        # Icons 保持独立常驻启用、未被禁用、未生成侧车
+        icons_ini = navia_root / "# NaviaSteampunk" / "Icons" / "NaviaIcons.ini"
+        self.assertTrue(icons_ini.is_file())
+        self.assertEqual(list(icons_ini.parent.glob("*.namespace.ini")), [])
+        self.assertNotIn("NaviaIcons", master_text)
+
+        # Steampunk (档 0) 联动 Umbrella 与 VerdictUOMMS，并禁用其源 INI
+        self.assertTrue((navia_root / "# NaviaSteampunk" / "Umbrella" / "DISABLEDUmbrella.ini").is_file())
+        self.assertTrue((navia_root / "# NaviaSteampunk" / "UOMMS" / "DISABLEDVerdictUOMMS.ini").is_file())
+        self.assertEqual(len(list((navia_root / "# NaviaSteampunk" / "Umbrella").glob("*.namespace.ini"))), 1)
+        self.assertEqual(len(list((navia_root / "# NaviaSteampunk" / "UOMMS").glob("*.namespace.ini"))), 1)
+        self.assertIn("if $swapvar == 0", master_text)
+        self.assertIn("Umbrella", master_text)
+        self.assertIn("Verdict", master_text)
+
+        # Wedding 本体与 NaviaUmbrellaMerge 共享同一个目标 namespace = Navia\<idx>
+        wed_ns_file = next((navia_root / "# NaviaWedding").glob("*.namespace.ini"))
+        umb_ns_file = next((navia_root / "# NaviaWedding" / "NaviaUmbrellaMerge").glob("*.namespace.ini"))
+        ns_re = re.compile(r"^\s*namespace\s*=\s*(.+?)\s*$", re.I | re.M)
+        wed_ns_match = ns_re.search(wed_ns_file.read_text(encoding="utf-8"))
+        umb_ns_match = ns_re.search(umb_ns_file.read_text(encoding="utf-8"))
+        self.assertIsNotNone(wed_ns_match)
+        self.assertIsNotNone(umb_ns_match)
+        assert wed_ns_match is not None and umb_ns_match is not None
+        self.assertEqual(wed_ns_match.group(1), umb_ns_match.group(1))
+        self.assertRegex(wed_ns_match.group(1), r"^Navia\\\d+$")
+        self.assertIn(f"CommandList\\{wed_ns_match.group(1)}\\", master_text)
+
+        # 拆分恢复：本体与随档附件恢复启用，所有残缺压缩子项保持 DISABLED 绝不误启用！
+        with (
+            patch("app.ui.merge_page.MessageBox") as mb,
+            patch("app.ui.merge_page.InfoBar.success") as toast_split,
+        ):
+            mb.return_value.exec.return_value = True
+            page._on_split_restore()
+            _wait_task(page)
+
+        toast_split.assert_called_once()
+        self.assertIsNone(load_merge_manifest_v2(navia_root))
+        self.assertFalse(master_path.exists())
+        self.assertTrue((navia_root / "# NaviaSteampunk" / "merged.ini").is_file())
+        self.assertTrue((navia_root / "# NaviaSteampunk" / "Umbrella" / "Umbrella.ini").is_file())
+        self.assertTrue((navia_root / "# NaviaSteampunk" / "UOMMS" / "VerdictUOMMS.ini").is_file())
+        self.assertTrue(icons_ini.is_file())
+        self.assertTrue((navia_root / "# NaviaWedding" / "merged.ini").is_file())
+        self.assertTrue((navia_root / "# NaviaWedding" / "NaviaUmbrellaMerge" / "merged.ini").is_file())
+        # 关键安全断言：残缺的内部压缩子项必须全部保持 DISABLED*
+        for broken_sub in (
+            navia_root / "# NaviaSteampunk" / "0 - DefaultNaviaSized" / "DISABLEDNavia.ini",
+            navia_root / "# NaviaSteampunk" / "2 - NoSkirtNaviaSized" / "DISABLEDNavia.ini",
+            navia_root / "# NaviaWedding" / "WeddingNavia-0" / "DISABLEDnavia.ini",
+            navia_root / "# NaviaWedding" / "NaviaUmbrellaMerge" / "NaviaUmbrellaMod2" / "DISABLEDNaviaUmbrella.ini",
+        ):
+            self.assertTrue(broken_sub.is_file(), f"Broken compressed child should stay DISABLED: {broken_sub}")
+            self.assertFalse(broken_sub.with_name(broken_sub.name.removeprefix("DISABLED")).exists())
+
+    # ------------------------------------------------------------------
+    # E2E-3C: YelanQipao (压缩锁定) + ZZMI\Mods\C可琳 (1D 拆包 + 跨目录重排 + 并入上档) + Lumine (异机路径只读勘察)
+    # ------------------------------------------------------------------
+    def test_e2e_3c_real_yelan_qipao_corin_unpack_combine_and_lumine_foreign_paths(self) -> None:
+        for req in (YELAN_QIPAO_DIR, CORIN_PACK_DIR, LUMINE_PACK_DIR):
+            if not req.exists():
+                self.skipTest(f"Missing real mod pack: {req}")
+
+        # 1. YelanQipao：DISABLEDmerged.ini (65/65 完整，5/6 残缺子项) 必须判定为 compressed 且禁止拆包
+        yelan_copy = self.tmp_root / "YelanQipao"
+        _copy_pack_with_stub_assets(YELAN_QIPAO_DIR, yelan_copy)
+        yelan_insp = inspect_merge_directory(yelan_copy)
+        self.assertEqual(yelan_insp.detected.kind, "disabled_inline")
+        self.assertEqual(len(yelan_insp.units), 1)
+        yq_unit = yelan_insp.units[0]
+        self.assertEqual(yq_unit.integrity, "compressed")
+        self.assertFalse(yq_unit.can_unpack)
+        self.assertEqual(yq_unit.assets.total_refs, 65)
+        self.assertEqual(yq_unit.assets.missing_refs, 0)
+        self.assertEqual(len(yq_unit.internal_children), 6)
+        self.assertEqual(sum(1 for c in yq_unit.internal_children if not c.is_intact), 5)
+
+        # 2. ZZMI\Mods\C可琳：1D 完整包拆包 + 跨目录重排 + 「并入上档」多 INI 组合并执行
+        corin_copy = self.tmp_root / "Corin"
+        _copy_pack_with_stub_assets(CORIN_PACK_DIR, corin_copy)
+        page = self._track(MergePage())
+        page.show()
+        page.set_directory(corin_copy)
+        _flush_qt()
+
+        with patch("app.ui.merge_page.InfoBar.success"):
+            page.btn_takeover.click()
+        _flush_qt()
+
+        corin_insp = page.inspection()
+        assert corin_insp is not None
+        nude_unit = next(u for u in corin_insp.units if u.name == "Nude")
+        self.assertEqual(nude_unit.integrity, "unpackable1d")
+        self.assertTrue(nude_unit.can_unpack)
+        self.assertEqual(len(nude_unit.internal_children), 8)
+        self.assertTrue(all(c.is_intact for c in nude_unit.internal_children))
+
+        # 一键拆包 Nude -> 8 个独立变体 + Nude2 = 9 档
+        nude_card = page._unit_cards[nude_unit.id]
+        unpack_btn = next(
+            b for b in nude_card.findChildren(PushButton)
+            if b.property("action_kind") == "unpack_unit"
+        )
+        with patch("app.ui.merge_page.InfoBar.success"):
+            unpack_btn.click()
+        _flush_qt()
+        self.assertEqual(len(page.current_slots()), 9)
+
+        # 跨目录将末档 Nude2 移到 档 0，并将 档 1 并入 档 0（多 INI 组合槽）
+        for idx in range(8, 0, -1):
+            page.move_slot(idx, -1)
+        _flush_qt()
+        self.assertEqual(page.current_slots()[0].label, "Nude2")
+
+        page.merge_slot_up(1)
+        _flush_qt()
+        self.assertEqual(len(page.current_slots()), 8)
+        self.assertEqual(len(page.current_slots()[0].unit_ids), 2)
+
+        with (
+            patch("app.ui.merge_page.MessageBox") as mb,
+            patch("app.ui.merge_page.InfoBar.success") as toast_corin,
+        ):
+            mb.return_value.exec.return_value = True
+            page._on_apply_merge()
+            _wait_task(page)
+
+        toast_corin.assert_called_once()
+        corin_master = (corin_copy / "merged.ini").read_text(encoding="utf-8")
+        self.assertIn("$swapvar = 0,1,2,3,4,5,6,7", corin_master)
+        # 档 0 同时调度两个合并在一起的单元的 namespace
+        slot0_section = corin_master.split("else if $swapvar == 1", 1)[0]
+        self.assertIn("CommandList\\Corin\\0\\", slot0_section)
+        self.assertIn("CommandList\\Corin\\1\\", slot0_section)
+
+        # 3. Lumine\Lumine（严格只读勘察）：异机绝对路径与前导空格目录仍 13/13 完整解析
+        lumine_insp = inspect_merge_directory(LUMINE_PACK_DIR)
+        self.assertEqual(lumine_insp.detected.kind, "third_party_namespace")
+        self.assertEqual(lumine_insp.detected.character_name, "Traveler")
+        self.assertEqual(len(lumine_insp.suggested_slots), 13)
+        self.assertEqual(len(lumine_insp.units), 13)
+        self.assertTrue(any(u.name.startswith(" ") for u in lumine_insp.units))
 
     # ------------------------------------------------------------------
     # E2E-4: 复杂真实模组（CommandList / else if / 自定义 $active / GBK / LF）安全边界
